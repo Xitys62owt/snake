@@ -147,13 +147,13 @@ class Strategy:
 
     def access(self, snake, free, food):
         grid = self.grid
+        if snake.health <= self.hazard_damage + 1:
+            free &= ~(self.hazards & ~food)
         frontier = grid.bits[snake.head]
         seen = frontier
         while frontier:
             yield frontier
             frontier = grid.expand(frontier) & free & ~seen
-            if snake.health <= self.hazard_damage + 1:
-                frontier &= ~(self.hazards & ~food)
             seen |= frontier
 
     def evaluate(self, a, b, food):
@@ -249,7 +249,10 @@ class Strategy:
                 best, direction = score, move.direction
         return direction
 
-    def search(self, a, b, food, depth, ply=0, preferred=None, upper_bound=float("inf")):
+    def search(
+        self, a, b, food, depth, ply=0, preferred=None,
+        lower_bound=-float("inf"), upper_bound=float("inf"),
+    ):
         if perf_counter() >= self.deadline:
             raise SearchExpired
         key = (a, b, food, ply, depth)
@@ -281,10 +284,11 @@ class Strategy:
                     value = self.evaluate(next_a, next_b, next_food)
                 else:
                     value, _ = self.search(
-                        next_a, next_b, next_food, depth - 1, ply + 1, upper_bound=worst
+                        next_a, next_b, next_food, depth - 1, ply + 1,
+                        lower_bound=max(lower_bound, best), upper_bound=min(worst, upper_bound),
                     )
                 worst = min(worst, value)
-                if worst <= best:
+                if worst <= max(lower_bound, best):
                     break
             if worst > best:
                 best, direction = worst, ours.direction
@@ -292,7 +296,7 @@ class Strategy:
                 break
             if best >= upper_bound:
                 return best, direction
-        if ply:
+        if ply and lower_bound < best < upper_bound:
             self.positions[key] = best, direction
         return best, direction
 
