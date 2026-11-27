@@ -213,7 +213,7 @@ class Strategy:
             + 0.16 * (a_size - b_size)
             + 3 * (a_exits - b_exits)
             + 6 * (max(0, 2 - b_exits) - max(0, 2 - a_exits))
-            + 8 * max(-6, min(6, length_diff))
+            + 6 * max(-6, min(6, length_diff)) + 2 * length_diff
             + self.escape_risk(b, b_region, b_territory) - self.escape_risk(a, a_region, a_territory)
             + self.condition(a, a_size, a_food, food)
             - self.condition(b, b_size, b_food, food)
