@@ -287,10 +287,16 @@ class Strategy:
             raise SearchExpired
         key = (a, b, food, ply, depth)
         if ply:
-            if key in self.positions:
-                return self.positions[key]
+            entry = self.positions.get(key)
+            if entry is not None:
+                score, direction, bound = entry
+                if (bound == "exact" or (bound == "lower" and score >= upper_bound)
+                        or (bound == "upper" and score <= lower_bound)):
+                    return score, direction
+                if bound == "lower":
+                    preferred = direction
             previous = self.positions.get((a, b, food, ply, depth - 1))
-            if previous is not None:
+            if preferred is None and previous is not None and previous[2] != "upper":
                 preferred = previous[1]
         our_moves = self.moves(a, food)
         their_moves = self.moves(b, food)
@@ -327,9 +333,15 @@ class Strategy:
             if best >= WIN - ply:
                 break
             if best >= upper_bound:
-                return best, direction
-        if ply and lower_bound < best < upper_bound:
-            self.positions[key] = best, direction
+                break
+        if ply:
+            if best <= lower_bound:
+                bound = "upper"
+            elif best >= upper_bound:
+                bound = "lower"
+            else:
+                bound = "exact"
+            self.positions[key] = best, direction, bound
         return best, direction
 
 
@@ -353,7 +365,7 @@ def choose_move(payload, received_at=None):
     opponents = [snake(other) for other in board["snakes"] if other["id"] != you["id"]]
     food = grid.mask(map(point, board["food"]))
     timeout = game.get("timeout", 500)
-    deadline = received_at + min(0.150, timeout / 1000 * 0.35)
+    deadline = received_at + min(0.200, timeout / 1000 * 0.40)
     strategy = Strategy(
         grid,
         grid.mask(map(point, board.get("hazards", []))),
