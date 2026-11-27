@@ -34,6 +34,9 @@ class Grid:
         self.full = (1 << self.size) - 1
         self.left = sum(self.bits[::width])
         self.right = self.left << (width - 1)
+        self.checkerboard = self.mask(
+            y * width + x for y in range(height) for x in range(width) if (x + y) % 2 == 0
+        )
         self.top_shift = width * (height - 1)
         neighbors = []
         for y in range(height):
@@ -86,11 +89,24 @@ class Strategy:
         self.deadline = deadline
         self.positions = {}
         self.evaluations = {}
+        self.move_cache = {}
+        self.body_masks = {}
+
+    def remaining_mask(self, snake):
+        mask = self.body_masks.get(snake.body)
+        if mask is None:
+            mask = self.grid.mask(snake.body[:-1])
+            self.body_masks[snake.body] = mask
+        return mask
 
     def moves(self, snake, food):
         grid = self.grid
+        nearby_food = food & grid.expand(grid.bits[snake.head])
+        key = (snake, nearby_food)
+        if key in self.move_cache:
+            return self.move_cache[key]
         remaining_body = snake.body[:-1]
-        body_mask = grid.mask(remaining_body)
+        body_mask = self.remaining_mask(snake)
         dead = None
         moves = []
         for direction, cell in enumerate(grid.neighbors[snake.head]):
@@ -114,7 +130,9 @@ class Strategy:
             moves.append(Move(direction, Snake(body, health), occupied, eaten))
         if dead is not None:
             moves.append(dead)
-        return moves
+        result = tuple(moves)
+        self.move_cache[key] = result
+        return result
 
     def resolve(self, ours, theirs):
         a, b = ours.snake, theirs.snake
@@ -142,7 +160,7 @@ class Strategy:
     def blocked(self, snakes):
         blocked = 0
         for snake in snakes:
-            blocked |= self.grid.mask(snake.body[:-1])
+            blocked |= self.remaining_mask(snake)
         return blocked
 
     def access(self, snake, free, food):
@@ -163,7 +181,7 @@ class Strategy:
         grid = self.grid
         free = grid.full ^ self.blocked((a, b))
         a_layers, b_layers = self.access(a, free, food), self.access(b, free, food)
-        a_size = b_size = a_territory = b_territory = claimed = 0
+        a_size = b_size = a_region = b_region = claimed = 0
         a_food = b_food = grid.size + 1
         a_exits = b_exits = 0
         distance = 0
@@ -177,8 +195,8 @@ class Strategy:
             a_size += a_layer.bit_count()
             b_size += b_layer.bit_count()
             a_new, b_new = a_layer & ~claimed, b_layer & ~claimed
-            a_territory += (a_new if length_diff > 0 else a_new & ~b_new).bit_count()
-            b_territory += (b_new if length_diff < 0 else b_new & ~a_new).bit_count()
+            a_region |= a_new if length_diff > 0 else a_new & ~b_new
+            b_region |= b_new if length_diff < 0 else b_new & ~a_new
             claimed |= union
             if a_layer & food and distance < a_food:
                 a_food = distance
@@ -189,18 +207,30 @@ class Strategy:
                 a_exits = (a_layer & ~shared if length_diff <= 0 else a_layer).bit_count()
                 b_exits = (b_layer & ~shared if length_diff >= 0 else b_layer).bit_count()
             distance += 1
+        a_territory, b_territory = a_region.bit_count(), b_region.bit_count()
         score = (
             0.9 * (a_territory - b_territory)
             + 0.16 * (a_size - b_size)
             + 3 * (a_exits - b_exits)
             + 6 * (max(0, 2 - b_exits) - max(0, 2 - a_exits))
             + 8 * max(-6, min(6, length_diff))
-            + 2 * (max(0, len(b.body) - b_territory) - max(0, len(a.body) - a_territory))
+            + self.escape_risk(b, b_region, b_territory) - self.escape_risk(a, a_region, a_territory)
             + self.condition(a, a_size, a_food, food)
             - self.condition(b, b_size, b_food, food)
         )
         self.evaluations[key] = score
         return score
+
+    def escape_risk(self, snake, region, territory):
+        length = len(snake.body)
+        if not self.grid.wrapped:
+            light = (region & self.grid.checkerboard).bit_count()
+            territory = min(territory, 2 * min(light, territory - light) + 1)
+        shortage = max(0, length + 4 - territory)
+        tail_reachable = bool(region & self.grid.bits[snake.body[-1]])
+        if tail_reachable and not self.constrictor:
+            return 1.5 * shortage
+        return 4 * shortage
 
     def condition(self, snake, area, food_distance, food):
         shortage = max(0, len(snake.body) + 2 - area)
@@ -264,9 +294,11 @@ class Strategy:
                 preferred = previous[1]
         our_moves = self.moves(a, food)
         their_moves = self.moves(b, food)
-        our_moves.sort(key=lambda move: move.direction != preferred)
+        if preferred is not None:
+            our_moves = sorted(our_moves, key=lambda move: move.direction != preferred)
         best, direction = -float("inf"), our_moves[0].direction
         for ours in our_moves:
+            alpha = max(lower_bound, best)
             worst = float("inf")
             for theirs in their_moves:
                 if perf_counter() >= self.deadline:
@@ -285,10 +317,10 @@ class Strategy:
                 else:
                     value, _ = self.search(
                         next_a, next_b, next_food, depth - 1, ply + 1,
-                        lower_bound=max(lower_bound, best), upper_bound=min(worst, upper_bound),
+                        lower_bound=alpha, upper_bound=min(worst, upper_bound),
                     )
                 worst = min(worst, value)
-                if worst <= max(lower_bound, best):
+                if worst <= alpha:
                     break
             if worst > best:
                 best, direction = worst, ours.direction
@@ -331,7 +363,7 @@ def choose_move(payload, received_at=None):
     )
     direction = strategy.fallback(ours, opponents, food)
     if len(opponents) == 1:
-        for depth in range(1, 9):
+        for depth in range(1, 11):
             try:
                 score, direction = strategy.search(ours, opponents[0], food, depth, preferred=direction)
             except SearchExpired:
