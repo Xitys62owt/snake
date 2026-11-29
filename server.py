@@ -4,10 +4,12 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import perf_counter
 
-from snake import choose_move
+from snake import DEFAULT_TAIL_WEIGHT, choose_move
 
 
 class BattlesnakeHandler(BaseHTTPRequestHandler):
+    tail_weight = DEFAULT_TAIL_WEIGHT
+
     def respond(self, status, payload):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
@@ -36,7 +38,7 @@ class BattlesnakeHandler(BaseHTTPRequestHandler):
             if not 0 < length <= 1_000_000:
                 raise ValueError("Invalid content length")
             payload = json.loads(self.rfile.read(length))
-            move = choose_move(payload, received_at)
+            move = choose_move(payload, received_at, tail_weight=self.tail_weight)
         except (ValueError, KeyError, IndexError, TypeError):
             self.respond(400, {"error": "Invalid Battlesnake request"})
             return
@@ -51,7 +53,13 @@ def main():
     parser = argparse.ArgumentParser(description="Run the Battlesnake HTTP service with `python server.py`.")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=os.environ.get("PORT", "8080"))
+    parser.add_argument(
+        "--tail-weight", type=float, default=os.environ.get("SNAKE_TAIL_WEIGHT", str(DEFAULT_TAIL_WEIGHT))
+    )
     args = parser.parse_args()
+    if not 0 <= args.tail_weight <= 10:
+        parser.error("--tail-weight must be between 0 and 10")
+    BattlesnakeHandler.tail_weight = args.tail_weight
     with ThreadingHTTPServer((args.host, args.port), BattlesnakeHandler) as server:
         print(f"Battlesnake listening on {args.host}:{server.server_port}", flush=True)
         try:

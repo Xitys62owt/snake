@@ -5,6 +5,8 @@ from time import perf_counter
 
 DIRECTIONS = ("up", "right", "down", "left")
 WIN = 10_000
+DRAW = -50
+DEFAULT_TAIL_WEIGHT = 2.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,12 +83,13 @@ class SearchExpired(Exception):
 
 
 class Strategy:
-    def __init__(self, grid, hazards, hazard_damage, constrictor, deadline):
+    def __init__(self, grid, hazards, hazard_damage, constrictor, deadline, tail_weight=0):
         self.grid = grid
         self.hazards = hazards
         self.hazard_damage = hazard_damage
         self.constrictor = constrictor
         self.deadline = deadline
+        self.tail_weight = 0 if constrictor else tail_weight
         self.positions = {}
         self.evaluations = {}
         self.move_cache = {}
@@ -180,6 +183,12 @@ class Strategy:
             return self.evaluations[key]
         grid = self.grid
         free = grid.full ^ self.blocked((a, b))
+        tail_weight = self.pursuit_weight(a)
+        tail_target = 0
+        if tail_weight:
+            tail = grid.bits[b.body[-1]]
+            tail_target = tail if free & tail else grid.expand(tail) & free
+        tail_bonus = 0
         a_layers, b_layers = self.access(a, free, food), self.access(b, free, food)
         a_size = b_size = a_region = b_region = claimed = 0
         a_food = b_food = grid.size + 1
@@ -202,6 +211,9 @@ class Strategy:
                 a_food = distance
             if b_layer & food and distance < b_food:
                 b_food = distance
+            if a_layer & tail_target:
+                tail_bonus = 12 * tail_weight / (1 + distance)
+                tail_target = 0
             if distance == 1:
                 shared = a_layer & b_layer
                 a_exits = (a_layer & ~shared if length_diff <= 0 else a_layer).bit_count()
@@ -217,9 +229,25 @@ class Strategy:
             + self.escape_risk(b, b_region, b_territory) - self.escape_risk(a, a_region, a_territory)
             + self.condition(a, a_size, a_food, food)
             - self.condition(b, b_size, b_food, food)
+            + tail_bonus
         )
         self.evaluations[key] = score
         return score
+
+    def pursuit_weight(self, snake):
+        return self.tail_weight * max(0, min(1, (snake.health - 20) / 30))
+
+    def tail_entry(self, a, b, our_moves, their_moves):
+        if not self.pursuit_weight(a):
+            return None
+        tail = b.body[-1]
+        if self.remaining_mask(b) & self.grid.bits[tail]:
+            return None
+        for move in our_moves:
+            if move.snake is not None and move.snake.head == tail:
+                if all(self.resolve(move, other)[0] is not None for other in their_moves):
+                    return move.direction
+        return None
 
     def escape_risk(self, snake, region, territory):
         length = len(snake.body)
@@ -300,7 +328,12 @@ class Strategy:
                 preferred = previous[1]
         our_moves = self.moves(a, food)
         their_moves = self.moves(b, food)
-        if preferred is not None:
+        tail_direction = None if ply else self.tail_entry(a, b, our_moves, their_moves)
+        if tail_direction is not None:
+            our_moves = sorted(
+                our_moves, key=lambda move: (move.direction != tail_direction, move.direction != preferred)
+            )
+        elif preferred is not None:
             our_moves = sorted(our_moves, key=lambda move: move.direction != preferred)
         best, direction = -float("inf"), our_moves[0].direction
         for ours in our_moves:
@@ -317,7 +350,7 @@ class Strategy:
                     elif next_b is not None:
                         value = -WIN + ply
                     else:
-                        value = -50
+                        value = DRAW
                 elif depth == 1:
                     value = self.evaluate(next_a, next_b, next_food)
                 else:
@@ -328,6 +361,8 @@ class Strategy:
                 worst = min(worst, value)
                 if worst <= alpha:
                     break
+            if ours.direction == tail_direction and abs(worst) < WIN / 2 and worst != DRAW:
+                worst += 10 * self.pursuit_weight(a)
             if worst > best:
                 best, direction = worst, ours.direction
             if best >= WIN - ply:
@@ -345,7 +380,7 @@ class Strategy:
         return best, direction
 
 
-def choose_move(payload, received_at=None):
+def choose_move(payload, received_at=None, *, tail_weight=DEFAULT_TAIL_WEIGHT):
     if received_at is None:
         received_at = perf_counter()
     game, board, you = payload["game"], payload["board"], payload["you"]
@@ -372,6 +407,7 @@ def choose_move(payload, received_at=None):
         rules.get("settings", {}).get("hazardDamagePerTurn", 0),
         "constrictor" in (ruleset + " " + map_name),
         deadline,
+        tail_weight,
     )
     direction = strategy.fallback(ours, opponents, food)
     if len(opponents) == 1:
