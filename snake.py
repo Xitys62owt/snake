@@ -6,7 +6,7 @@ from time import perf_counter
 DIRECTIONS = ("up", "right", "down", "left")
 WIN = 10_000
 DRAW = -50
-DEFAULT_TAIL_WEIGHT = 2.5
+DEFAULT_TAIL_WEIGHT = 0
 
 
 @dataclass(frozen=True, slots=True)
