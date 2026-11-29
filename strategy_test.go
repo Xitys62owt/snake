@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBitboardExpansion(t *testing.T) {
+	for _, dimensions := range [][2]int{{1, 1}, {7, 7}, {11, 11}, {19, 11}, {25, 25}} {
+		for _, wrapped := range []bool{false, true} {
+			g := boardGrid(dimensions[0], dimensions[1], wrapped)
+			for cell := range g.size {
+				var single, seen cells
+				single.add(cell)
+				got, count := g.advance(single, &g.full, &seen)
+				if expected := g.adjacent[cell]; got != expected || count != g.count(expected) {
+					t.Fatalf("wrong neighbors at %v cell %d wrapped=%t", dimensions, cell, wrapped)
+				}
+			}
+		}
+	}
+}
+
+func TestSimultaneousCollisionsAndGrowth(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	engine := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
+	a := engine.intern([]int{59, 58, 57}, 90)
+	b := engine.intern([]int{61, 62, 63}, 90)
+	movement := func(state *snakeState, direction int, food cells) motion {
+		moves := engine.options(state, food)
+		for _, move := range moves.options[:moves.count] {
+			if move.direction == direction {
+				return move
+			}
+		}
+		t.Fatalf("direction %d is missing", direction)
+		return motion{}
+	}
+	if first, second := engine.resolve(movement(a, 1, cells{}), movement(b, 3, cells{})); first != nil || second != nil {
+		t.Fatal("equal-length head collision must eliminate both snakes")
+	}
+	shorter := engine.intern([]int{61, 62}, 90)
+	if first, second := engine.resolve(movement(a, 1, cells{}), movement(shorter, 3, cells{})); first == nil || second != nil {
+		t.Fatal("the longer snake must survive a head collision")
+	}
+	var food cells
+	food.add(60)
+	ate := movement(engine.intern(a.body, 1), 1, food).next
+	if ate == nil || ate.health != 100 || len(ate.body) != 4 || ate.body[2] != ate.body[3] {
+		t.Fatal("food must restore health and repeat the new tail")
+	}
+	tailChaser := engine.intern([]int{52, 51, 50}, 90)
+	withTail := engine.intern([]int{41, 42, 53}, 90)
+	withDoubleTail := engine.intern([]int{41, 42, 53, 53}, 90)
+	if first, _ := engine.resolve(movement(tailChaser, 1, cells{}), movement(withTail, 3, cells{})); first == nil {
+		t.Fatal("the previous tail cell must be available after it moves")
+	}
+	if first, _ := engine.resolve(movement(tailChaser, 1, cells{}), movement(withDoubleTail, 3, cells{})); first != nil {
+		t.Fatal("a doubled tail must leave a segment in the cell")
+	}
+}
+
+func TestLatencyBudgetUsesPreviousTurn(t *testing.T) {
+	server := newServer(0)
+	var input moveInput
+	input.Game.ID, input.Game.Timeout, input.Turn = "match", 500, 8
+	now := time.Now()
+	if budget, _ := server.budget(&input, now); budget != 200*time.Millisecond {
+		t.Fatalf("initial budget: %v", budget)
+	}
+	server.remember("match", turnTiming{turn: 7, response: 200 * time.Millisecond, network: 75 * time.Millisecond, seen: now.Add(-time.Second)})
+	input.You.Latency = json.RawMessage(`"480"`)
+	if budget, overhead := server.budget(&input, now); budget != 120*time.Millisecond || overhead != 280*time.Millisecond {
+		t.Fatalf("unexpected budget %v and overhead %v", budget, overhead)
+	}
+	input.Turn = 9
+	if budget, _ := server.budget(&input, now); budget != 200*time.Millisecond {
+		t.Fatalf("used latency from a missing turn: %v", budget)
+	}
+}
+
+func TestBusyServerUsesFallback(t *testing.T) {
+	server := newServer(0)
+	server.searchSlot <- struct{}{}
+	payload := `{"game":{"id":"duel","timeout":500},"board":{"width":11,"height":11,"snakes":[{"id":"a","health":70,"body":[{"x":3,"y":4},{"x":3,"y":3}]},{"id":"b","health":70,"body":[{"x":8,"y":8},{"x":8,"y":7}]}]},"you":{"id":"a","health":70,"body":[{"x":3,"y":4},{"x":3,"y":3}]}}`
+	result := httptest.NewRecorder()
+	server.handler().ServeHTTP(result, httptest.NewRequest("POST", "/move", strings.NewReader(payload)))
+	if result.Code != 200 || result.Header().Get("X-Battlesnake-Depth") != "0" {
+		t.Fatalf("unexpected response: %d %s", result.Code, result.Body)
+	}
+	var answer map[string]string
+	if err := json.Unmarshal(result.Body.Bytes(), &answer); err != nil || answer["move"] == "" {
+		t.Fatalf("invalid response: %s", result.Body)
+	}
+}
