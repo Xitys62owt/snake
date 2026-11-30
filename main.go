@@ -35,7 +35,10 @@ type moveInput struct {
 		Timeout int
 		Ruleset struct {
 			Name     string
-			Settings struct{ HazardDamagePerTurn int }
+			Settings struct {
+				HazardDamagePerTurn int
+				Royale              struct{ ShrinkEveryNTurns int }
+			}
 		}
 	}
 	Turn  int
@@ -131,10 +134,32 @@ type snakeServer struct {
 	searchSlot chan struct{}
 	mu         sync.Mutex
 	timing     map[string]turnTiming
+	profile    snakeProfile
+}
+
+type snakeProfile struct {
+	version, color string
+	choose         func(*solver, *snakeState, []*snakeState, cells, *moveInput) (int, int)
+}
+
+func profileFor(mode string) (snakeProfile, bool) {
+	switch mode {
+	case "duel":
+		return snakeProfile{version: "go-4", color: "#426B49"}, true
+	case "standard":
+		return standardProfile(), true
+	case "royale":
+		return royaleProfile(), true
+	case "constrict":
+		return constrictProfile(), true
+	default:
+		return snakeProfile{}, false
+	}
 }
 
 func newServer(tailWeight float64) *snakeServer {
-	return &snakeServer{tailWeight: tailWeight, searchSlot: make(chan struct{}, 1), timing: make(map[string]turnTiming)}
+	profile, _ := profileFor("duel")
+	return &snakeServer{tailWeight: tailWeight, searchSlot: make(chan struct{}, 1), timing: make(map[string]turnTiming), profile: profile}
 }
 
 func (s *snakeServer) budget(p *moveInput, started time.Time) (time.Duration, time.Duration) {
@@ -210,7 +235,11 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 	select {
 	case s.searchSlot <- struct{}{}:
 		defer func() { <-s.searchSlot }()
-		direction, depth = engine.choose(own, opponents, board.food)
+		if s.profile.choose != nil {
+			direction, depth = s.profile.choose(engine, own, opponents, board.food, &input)
+		} else {
+			direction, depth = engine.choose(own, opponents, board.food)
+		}
 	default:
 		direction = engine.fallback(own, opponents, board.food)
 	}
@@ -222,7 +251,7 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 func (s *snakeServer) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"apiversion": "1", "color": "#426B49", "version": "go-4"})
+		writeJSON(w, map[string]string{"apiversion": "1", "color": s.profile.color, "version": s.profile.version})
 	})
 	mux.HandleFunc("POST /start", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]string{}) })
 	mux.HandleFunc("POST /move", s.move)
@@ -248,12 +277,17 @@ func environment(key, fallback string) string {
 func main() {
 	host := flag.String("host", "0.0.0.0", "HTTP interface")
 	port := flag.String("port", environment("PORT", "8080"), "HTTP port")
+	mode := flag.String("mode", environment("SNAKE_MODE", "duel"), "duel, standard, royale or constrict")
 	weight, err := strconv.ParseFloat(environment("SNAKE_TAIL_WEIGHT", "0"), 64)
 	if err != nil {
 		log.Fatal("SNAKE_TAIL_WEIGHT must be a number")
 	}
 	tailWeight := flag.Float64("tail-weight", weight, "opponent tail pursuit weight (0–10)")
 	flag.Parse()
+	profile, ok := profileFor(*mode)
+	if !ok {
+		log.Fatal("SNAKE_MODE must be duel, standard, royale or constrict")
+	}
 	if math.IsNaN(*tailWeight) || *tailWeight < 0 || *tailWeight > 10 {
 		log.Fatal("tail weight must be between 0 and 10")
 	}
@@ -262,7 +296,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	server := &http.Server{Handler: newServer(*tailWeight).handler(), ReadHeaderTimeout: 2 * time.Second,
+	bot := newServer(*tailWeight)
+	bot.profile = profile
+	server := &http.Server{Handler: bot.handler(), ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
 	fmt.Printf("Battlesnake listening on %s\n", listener.Addr())

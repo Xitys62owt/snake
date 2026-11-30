@@ -76,18 +76,19 @@ type entry struct {
 }
 
 type solver struct {
-	grid         *grid
-	hazards      cells
-	hazardDamage int
-	constrictor  bool
-	tailWeight   float64
-	deadline     time.Time
-	done         <-chan struct{}
-	snakes       map[uint64]*snakeState
-	nextID       uint32
-	movement     map[movesKey]moves
-	evaluated    map[stateKey]float64
-	searched     map[searchKey]entry
+	grid           *grid
+	hazards        cells
+	hazardDamage   int
+	constrictor    bool
+	tailWeight     float64
+	duelEvaluation arenaEvaluation
+	deadline       time.Time
+	done           <-chan struct{}
+	snakes         map[uint64]*snakeState
+	nextID         uint32
+	movement       map[movesKey]moves
+	evaluated      map[stateKey]float64
+	searched       map[searchKey]entry
 }
 
 func newSolver(g *grid, hazards cells, damage int, constrictor bool, tailWeight float64, ctx context.Context, deadline time.Time) *solver {
@@ -244,6 +245,11 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 	key := stateKey{a.id, b.id, food}
 	if value, found := s.evaluated[key]; found {
 		return value
+	}
+	if s.duelEvaluation != nil {
+		score := s.duelEvaluation(a, []*snakeState{b}, food)
+		s.evaluated[key] = score
+		return score
 	}
 	g := s.grid
 	var free cells
