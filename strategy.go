@@ -15,6 +15,7 @@ const maximumDepth = 14
 const pocketDepth = 24
 const pocketArea = 12
 const wallExitPenalty = 64
+const wallThreatRange = 7
 
 var directions = [4]string{"up", "right", "down", "left"}
 
@@ -461,6 +462,7 @@ func (s *solver) wallPenalties(own, rival *snakeState, food cells) (penalties [4
 		return
 	}
 	ours, theirs := s.options(own, food), s.options(rival, food)
+	rivalX, rivalY := rival.head()%g.width, rival.head()/g.width
 	var exits [4]int
 	var nearWall [4]bool
 	best := 0
@@ -470,7 +472,9 @@ func (s *solver) wallPenalties(own, rival *snakeState, food cells) (penalties [4
 		}
 		count := s.duelMoveExits(move, theirs, food)
 		exits[move.direction] = count
-		nearWall[move.direction] = margin(move.next.head()) <= 2
+		target := move.next.head()
+		dx, dy := target%g.width-rivalX, target/g.width-rivalY
+		nearWall[move.direction] = margin(target) <= 2 && max(dx, -dx)+max(dy, -dy) <= wallThreatRange
 		best = max(best, count)
 	}
 	for dir, count := range exits {

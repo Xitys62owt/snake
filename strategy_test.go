@@ -58,6 +58,25 @@ func TestDuelKeepsOptionsNearWall(t *testing.T) {
 	}
 }
 
+func TestDuelCanUseWallAwayFromRival(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	s := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{16, 27, 28, 39, 40, 51, 50, 49, 48, 47, 46, 35}, 89)
+	rival := s.intern([]int{56, 67, 78, 79, 68, 57, 58, 69, 80, 81, 70, 71, 82, 83, 72, 73, 74}, 89)
+	var food cells
+	for _, cell := range []int{11, 99, 2, 3, 18, 9, 65, 87} {
+		food.add(cell)
+	}
+	s.rootWallPenalty = s.wallPenalties(own, rival, food)
+	if s.rootWallPenalty[1] != 0 {
+		t.Fatalf("moving away from the rival should not be penalized, got %v", s.rootWallPenalty)
+	}
+	_, direction, complete := s.search(own, rival, food, 8, 0, -1, -infinity, infinity)
+	if !complete || directions[direction] != "right" {
+		t.Fatalf("got %s (complete=%t), want right", directions[direction], complete)
+	}
+}
+
 func TestDuelLooksPastTemporaryPocket(t *testing.T) {
 	g := boardGrid(11, 11, false)
 	engine := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(2*time.Second))
