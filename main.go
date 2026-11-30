@@ -145,7 +145,7 @@ type snakeProfile struct {
 func profileFor(mode string) (snakeProfile, bool) {
 	switch mode {
 	case "duel":
-		return snakeProfile{version: "go-5", color: "#426B49"}, true
+		return snakeProfile{version: "go-6", color: "#426B49"}, true
 	case "standard":
 		return standardProfile(), true
 	case "royale":
@@ -238,7 +238,7 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 		if s.profile.choose != nil {
 			direction, depth = s.profile.choose(engine, own, opponents, board.food, &input)
 		} else {
-			direction, depth = engine.choose(own, opponents, board.food)
+			direction, depth = engine.chooseDuel(own, opponents, board.food)
 		}
 	default:
 		direction = engine.fallback(own, opponents, board.food)
