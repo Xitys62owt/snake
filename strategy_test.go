@@ -143,3 +143,48 @@ func TestBusyServerUsesFallback(t *testing.T) {
 		t.Fatalf("invalid response: %s", result.Body)
 	}
 }
+
+func TestDuelFallbackKeepsExitAfterPassingCornerFood(t *testing.T) {
+	points := func(indices ...int) []point {
+		cells := make([]point, len(indices))
+		for i, cell := range indices {
+			cells[i] = point{X: cell % 11, Y: cell / 11}
+		}
+		return cells
+	}
+	var input moveInput
+	input.Game.Ruleset.Name = "standard"
+	input.Board.Width, input.Board.Height = 11, 11
+	input.You = snakeInput{ID: "a", Body: points(118, 107, 96, 95, 106, 105), Health: 74}
+	input.Board.Snakes = []snakeInput{
+		input.You,
+		{ID: "b", Body: points(86, 85, 84, 83, 82, 71, 70, 81, 80, 79, 68, 69, 58, 59, 60), Health: 99},
+	}
+	input.Board.Food = points(99, 33, 6, 119, 19, 1, 53, 27, 109)
+	for _, tc := range []struct {
+		name    string
+		timeout int
+		busy    bool
+	}{{"budget exhausted", 100, false}, {"search busy", 500, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newServer(0)
+			if tc.busy {
+				server.searchSlot <- struct{}{}
+			}
+			input.Game.Timeout = tc.timeout
+			wire, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := httptest.NewRecorder()
+			server.handler().ServeHTTP(result, httptest.NewRequest("POST", "/move", strings.NewReader(string(wire))))
+			var answer map[string]string
+			if err := json.Unmarshal(result.Body.Bytes(), &answer); err != nil {
+				t.Fatal(err)
+			}
+			if result.Code != 200 || result.Header().Get("X-Battlesnake-Depth") != "0" || answer["move"] != "left" {
+				t.Fatalf("got status %d depth %s and move %q, want fast left", result.Code, result.Header().Get("X-Battlesnake-Depth"), answer["move"])
+			}
+		})
+	}
+}

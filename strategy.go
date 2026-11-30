@@ -386,6 +386,63 @@ func (s *solver) fallback(own *snakeState, opponents []*snakeState, food cells) 
 	return direction
 }
 
+func (s *solver) duelFallback(own, rival *snakeState, food cells, preferred int) int {
+	target := s.grid.neighbors[own.head()][preferred]
+	if s.constrictor || len(own.body) >= len(rival.body) || target < 0 || !food.has(target) {
+		return preferred
+	}
+	ours, theirs := s.options(own, food), s.options(rival, food)
+	win := len(directions) + 1
+	best, direction := -3, preferred
+	for _, move := range ours.options[:ours.count] {
+		if move.next == nil || move.blocks(move.next.head()) {
+			continue
+		}
+		worst := win
+		for _, reply := range theirs.options[:theirs.count] {
+			nextOwn, nextRival := s.resolve(move, reply)
+			score := win
+			switch {
+			case nextOwn == nil && nextRival == nil:
+				score = -1
+			case nextOwn == nil:
+				score = -2
+			case nextRival != nil:
+				nextFood := food
+				move.removeEatenFood(&nextFood)
+				reply.removeEatenFood(&nextFood)
+				score = s.safeNextMoves(nextOwn, nextRival, nextFood)
+			}
+			worst = min(worst, score)
+		}
+		if worst > best || worst == best && move.direction == preferred {
+			best, direction = worst, move.direction
+		}
+	}
+	return direction
+}
+
+func (s *solver) safeNextMoves(own, rival *snakeState, food cells) int {
+	ours, theirs := s.options(own, food), s.options(rival, food)
+	count := 0
+	for _, move := range ours.options[:ours.count] {
+		if move.next == nil || move.blocks(move.next.head()) {
+			continue
+		}
+		safe := true
+		for _, reply := range theirs.options[:theirs.count] {
+			if next, _ := s.resolve(move, reply); next == nil {
+				safe = false
+				break
+			}
+		}
+		if safe {
+			count++
+		}
+	}
+	return count
+}
+
 func (s *solver) tailEntry(a, b *snakeState, own, rival []motion) int {
 	if s.pursuit(a) == 0 || b.remaining.has(b.tail()) {
 		return -1
