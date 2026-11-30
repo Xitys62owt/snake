@@ -219,7 +219,7 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 func (s *snakeServer) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"apiversion": "1", "color": "#426B49", "version": "go-2"})
+		writeJSON(w, map[string]string{"apiversion": "1", "color": "#426B49", "version": "go-3"})
 	})
 	mux.HandleFunc("POST /start", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]string{}) })
 	mux.HandleFunc("POST /move", s.move)

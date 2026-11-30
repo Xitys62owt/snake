@@ -12,6 +12,8 @@ const winScore = 10000
 const drawScore = -50
 const infinity = 1e9
 const maximumDepth = 14
+const pocketDepth = 24
+const pocketArea = 12
 
 var directions = [4]string{"up", "right", "down", "left"}
 
@@ -539,19 +541,64 @@ func (s *solver) lastChance(a, b *snakeState, food cells, preferred int) int {
 	return bestDirection
 }
 
+func (s *solver) searchDepth(a, b *snakeState, food cells) int {
+	ours, theirs := s.options(a, food), s.options(b, food)
+	safe := 0
+	for _, move := range ours.options[:ours.count] {
+		if move.next == nil {
+			continue
+		}
+		survives := true
+		for _, reply := range theirs.options[:theirs.count] {
+			if next, _ := s.resolve(move, reply); next == nil {
+				survives = false
+				break
+			}
+		}
+		if survives {
+			safe++
+		}
+	}
+	if safe < 2 {
+		return maximumDepth
+	}
+	g := s.grid
+	var free cells
+	for i := range g.words {
+		free[i] = g.full[i] &^ (a.remaining[i] | b.remaining[i])
+	}
+	for _, head := range [2]int{a.head(), b.head()} {
+		var frontier cells
+		frontier.add(head)
+		seen := frontier
+		total := 1
+		for total <= pocketArea {
+			var count int
+			frontier, count = g.advance(frontier, &free, &seen)
+			if count == 0 {
+				return pocketDepth
+			}
+			total += count
+		}
+	}
+	return maximumDepth
+}
+
 func (s *solver) choose(own *snakeState, opponents []*snakeState, food cells) (direction, completedDepth int) {
 	direction = s.fallback(own, opponents, food)
 	if len(opponents) != 1 {
 		return direction, 0
 	}
-	for depth := 1; depth <= maximumDepth; depth++ {
-		score, next, complete := s.search(own, opponents[0], food, depth, 0, direction, -infinity, infinity)
+	rival := opponents[0]
+	limit := s.searchDepth(own, rival, food)
+	for depth := 1; depth <= limit; depth++ {
+		score, next, complete := s.search(own, rival, food, depth, 0, direction, -infinity, infinity)
 		if !complete {
 			break
 		}
 		direction, completedDepth = next, depth
 		if depth == 1 && score == -winScore {
-			return s.lastChance(own, opponents[0], food, direction), depth
+			return s.lastChance(own, rival, food, direction), depth
 		}
 		if math.Abs(score) >= float64(winScore-depth) {
 			break

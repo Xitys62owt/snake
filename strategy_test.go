@@ -9,6 +9,26 @@ import (
 	"time"
 )
 
+func TestDuelLooksPastTemporaryPocket(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	engine := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(2*time.Second))
+	own := engine.intern([]int{72, 83, 84, 85, 74, 75, 86, 97, 108, 107, 96, 95, 106, 105, 94, 93, 104,
+		103, 102, 91, 90, 89, 100, 99, 88, 77, 78, 79, 68, 69, 70, 59, 60, 61}, 87)
+	rival := engine.intern([]int{12, 13, 14, 15, 16, 17, 18, 29, 28, 27, 26, 37, 36, 25, 24, 23, 22, 33,
+		44, 55, 66, 67, 56, 45, 34, 35, 46, 57, 58, 47, 48, 49, 38, 39, 40, 41, 30, 19, 8, 7, 6, 5, 4, 3, 2, 1}, 47)
+	var food cells
+	for _, cell := range []int{63, 87, 11, 62, 115, 20} {
+		food.add(cell)
+	}
+	if depth := engine.searchDepth(own, rival, food); depth <= maximumDepth {
+		t.Fatalf("expected extended search for a pocket, got depth %d", depth)
+	}
+	direction, depth := engine.choose(own, []*snakeState{rival}, food)
+	if directions[direction] != "right" || depth <= maximumDepth {
+		t.Fatalf("got %s at depth %d, want right after depth %d", directions[direction], depth, maximumDepth)
+	}
+}
+
 func TestDuelChoosesEscapeWhenEveryMoveCanLoseImmediately(t *testing.T) {
 	g := boardGrid(11, 11, false)
 	engine := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
