@@ -36,6 +36,12 @@ func (m motion) blocks(cell int) bool {
 	return m.next != nil && (m.previous.remaining.has(cell) || (m.ate && len(m.previous.body) == 1 && m.next.head() == cell))
 }
 
+func (m motion) removeEatenFood(food *cells) {
+	if m.ate {
+		food.remove(m.next.head())
+	}
+}
+
 type moves struct {
 	options [4]motion
 	count   int
@@ -459,12 +465,8 @@ func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int,
 				score = float64(-winScore + ply)
 			default:
 				nextFood := food
-				if move.ate {
-					nextFood.remove(move.next.head())
-				}
-				if reply.ate {
-					nextFood.remove(reply.next.head())
-				}
+				move.removeEatenFood(&nextFood)
+				reply.removeEatenFood(&nextFood)
 				if depth == 1 {
 					score = s.evaluate(nextA, nextB, nextFood)
 				} else {
@@ -502,6 +504,41 @@ func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int,
 	return best, direction, true
 }
 
+func (s *solver) lastChance(a, b *snakeState, food cells, preferred int) int {
+	ours, theirs := s.options(a, food), s.options(b, food)
+	bestDirection, bestCount := preferred, 0
+	for _, move := range ours.options[:ours.count] {
+		if move.next == nil {
+			continue
+		}
+		count := 0
+		for _, reply := range theirs.options[:theirs.count] {
+			nextA, nextB := s.resolve(move, reply)
+			if nextA == nil {
+				continue
+			}
+			if nextB == nil {
+				count++
+				continue
+			}
+			nextFood := food
+			move.removeEatenFood(&nextFood)
+			reply.removeEatenFood(&nextFood)
+			score, _, complete := s.search(nextA, nextB, nextFood, 1, 1, -1, -infinity, infinity)
+			if !complete {
+				return preferred
+			}
+			if score > -winScore+1 {
+				count++
+			}
+		}
+		if count > bestCount || count == bestCount && move.direction == preferred {
+			bestDirection, bestCount = move.direction, count
+		}
+	}
+	return bestDirection
+}
+
 func (s *solver) choose(own *snakeState, opponents []*snakeState, food cells) (direction, completedDepth int) {
 	direction = s.fallback(own, opponents, food)
 	if len(opponents) != 1 {
@@ -513,6 +550,9 @@ func (s *solver) choose(own *snakeState, opponents []*snakeState, food cells) (d
 			break
 		}
 		direction, completedDepth = next, depth
+		if depth == 1 && score == -winScore {
+			return s.lastChance(own, opponents[0], food, direction), depth
+		}
 		if math.Abs(score) >= float64(winScore-depth) {
 			break
 		}

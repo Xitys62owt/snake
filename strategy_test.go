@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+func TestDuelChoosesEscapeWhenEveryMoveCanLoseImmediately(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	engine := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
+	own := engine.intern([]int{116, 115, 114, 113, 102, 91, 90, 101, 100, 111, 110, 99, 88, 89, 78, 67, 66, 55, 56, 57, 68, 79, 80, 69, 70, 71, 82, 93, 94}, 90)
+	rival := engine.intern([]int{106, 95, 96, 85, 74, 73, 84, 83, 72, 61, 60, 59, 58, 47, 46, 45, 44, 33, 34, 35, 36, 37, 26, 15, 16, 17, 18, 19, 20, 31, 30, 41, 42}, 71)
+	var food cells
+	for _, cell := range []int{119, 22, 1, 13} {
+		food.add(cell)
+	}
+	score, _, _ := engine.search(own, rival, food, 1, 0, -1, -infinity, infinity)
+	if score != -winScore {
+		t.Fatalf("every direction should have an immediately losing reply, got %v", score)
+	}
+	direction, depth := engine.choose(own, []*snakeState{rival}, food)
+	if directions[direction] != "down" || depth != 1 {
+		t.Fatalf("got %s at depth %d, want down at depth 1", directions[direction], depth)
+	}
+}
+
 func TestBitboardExpansion(t *testing.T) {
 	for _, dimensions := range [][2]int{{1, 1}, {7, 7}, {11, 11}, {19, 11}, {25, 25}} {
 		for _, wrapped := range []bool{false, true} {
