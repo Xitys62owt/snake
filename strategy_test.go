@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+func TestDuelGrowthPrefersFoodWeCanReachFirst(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	growthEffect := func(foodCell int) float64 {
+		s := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
+		own := s.intern([]int{24, 13, 2}, 85)
+		rival := s.intern([]int{96, 107, 118, 119, 120, 109}, 85)
+		var food cells
+		food.add(foodCell)
+		base := s.evaluate(own, rival, food)
+		clear(s.evaluated)
+		s.prioritizeGrowth = true
+		return s.evaluate(own, rival, food) - base
+	}
+	if nearby, distant := growthEffect(25), growthEffect(97); nearby <= distant {
+		t.Fatalf("growth effect near us %v, near the rival %v", nearby, distant)
+	}
+}
+
 func TestDuelKeepsOptionsNearWall(t *testing.T) {
 	cases := []struct {
 		name                string
@@ -156,6 +174,9 @@ func TestSimultaneousCollisionsAndGrowth(t *testing.T) {
 	}
 	var food cells
 	food.add(60)
+	if first, second := engine.resolve(movement(a, 1, food), movement(shorter, 3, food)); first == nil || second != nil || len(first.body) != 4 {
+		t.Fatal("eating the same food should preserve the longer snake's advantage")
+	}
 	ate := movement(engine.intern(a.body, 1), 1, food).next
 	if ate == nil || ate.health != 100 || len(ate.body) != 4 || ate.body[2] != ate.body[3] {
 		t.Fatal("food must restore health and repeat the new tail")

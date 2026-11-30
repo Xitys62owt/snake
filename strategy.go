@@ -16,6 +16,7 @@ const pocketDepth = 24
 const pocketArea = 12
 const wallExitPenalty = 64
 const wallThreatRange = 7
+const growthFoodHorizon = 7
 
 var directions = [4]string{"up", "right", "down", "left"}
 
@@ -78,20 +79,21 @@ type entry struct {
 }
 
 type solver struct {
-	grid            *grid
-	hazards         cells
-	hazardDamage    int
-	constrictor     bool
-	tailWeight      float64
-	duelEvaluation  arenaEvaluation
-	rootWallPenalty [4]float64
-	deadline        time.Time
-	done            <-chan struct{}
-	snakes          map[uint64]*snakeState
-	nextID          uint32
-	movement        map[movesKey]moves
-	evaluated       map[stateKey]float64
-	searched        map[searchKey]entry
+	grid             *grid
+	hazards          cells
+	hazardDamage     int
+	constrictor      bool
+	tailWeight       float64
+	duelEvaluation   arenaEvaluation
+	rootWallPenalty  [4]float64
+	prioritizeGrowth bool
+	deadline         time.Time
+	done             <-chan struct{}
+	snakes           map[uint64]*snakeState
+	nextID           uint32
+	movement         map[movesKey]moves
+	evaluated        map[stateKey]float64
+	searched         map[searchKey]entry
 }
 
 func newSolver(g *grid, hazards cells, damage int, constrictor bool, tailWeight float64, ctx context.Context, deadline time.Time) *solver {
@@ -267,7 +269,9 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 	aCount, bCount := 1, 1
 	aSize, bSize, aExits, bExits := 0, 0, 0, 0
 	aFood, bFood := g.size+1, g.size+1
+	aGrowthFood, bGrowthFood := growthFoodHorizon, growthFoodHorizon
 	hasFood := g.any(food)
+	trackGrowthFood := s.prioritizeGrowth && hasFood
 	difference := len(a.body) - len(b.body)
 	tailWeight, tailBonus := s.pursuit(a), 0.0
 	if tailWeight > 0 {
@@ -280,18 +284,21 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 	for distance := 0; aCount > 0 || bCount > 0; distance++ {
 		aSize += aCount
 		bSize += bCount
-		var aFoodHit, bFoodHit, tailHit uint64
+		var aFoodHit, bFoodHit, aGrowthHit, bGrowthHit, tailHit uint64
 		for i := range g.words {
 			x, y := aLayer[i]&^claimed[i], bLayer[i]&^claimed[i]
-			if difference > 0 {
-				aRegion[i] |= x
-			} else {
-				aRegion[i] |= x &^ y
+			aClaim, bClaim := x, y
+			if difference <= 0 {
+				aClaim &^= y
 			}
-			if difference < 0 {
-				bRegion[i] |= y
-			} else {
-				bRegion[i] |= y &^ x
+			if difference >= 0 {
+				bClaim &^= x
+			}
+			aRegion[i] |= aClaim
+			bRegion[i] |= bClaim
+			if trackGrowthFood && distance < growthFoodHorizon {
+				aGrowthHit |= aClaim & food[i]
+				bGrowthHit |= bClaim & food[i]
 			}
 			claimed[i] |= aLayer[i] | bLayer[i]
 			aFoodHit |= aLayer[i] & food[i]
@@ -316,6 +323,12 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 		if bFoodHit != 0 && distance < bFood {
 			bFood = distance
 		}
+		if aGrowthHit != 0 && distance < aGrowthFood {
+			aGrowthFood = distance
+		}
+		if bGrowthHit != 0 && distance < bGrowthFood {
+			bGrowthFood = distance
+		}
 		if tailHit != 0 {
 			tailBonus = 12 * tailWeight / float64(1+distance)
 			tailTarget = cells{}
@@ -332,8 +345,21 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 		6*float64(max(0, 2-bExits)-max(0, 2-aExits)) + 6*float64(max(-6, min(6, difference))) + 2*float64(difference) +
 		s.escapeRisk(b, bRegion, bTerritory) - s.escapeRisk(a, aRegion, aTerritory) +
 		s.condition(a, aSize, aFood, hasFood) - s.condition(b, bSize, bFood, hasFood) + tailBonus
+	if s.prioritizeGrowth {
+		score += 8 * float64(max(-32, min(3, difference)))
+		if aExits >= 2 && aTerritory >= len(a.body) {
+			score += growthOpportunity(difference, aGrowthFood)
+		}
+		if bExits >= 2 && bTerritory >= len(b.body) {
+			score -= growthOpportunity(-difference, bGrowthFood)
+		}
+	}
 	s.evaluated[key] = score
 	return score
+}
+
+func growthOpportunity(lead, distance int) float64 {
+	return float64(min(3, max(0, 3-lead)) * (growthFoodHorizon - distance))
 }
 
 func (s *solver) fallback(own *snakeState, opponents []*snakeState, food cells) int {
@@ -723,6 +749,7 @@ func (s *solver) choose(own *snakeState, opponents []*snakeState, food cells) (d
 }
 
 func (s *solver) chooseDuel(own *snakeState, opponents []*snakeState, food cells) (int, int) {
+	s.prioritizeGrowth = len(opponents) == 1 && !s.constrictor && len(own.body)+1 < len(opponents[0].body)
 	if len(opponents) == 1 && s.tailWeight == 0 && !s.expired() {
 		s.rootWallPenalty = s.wallPenalties(own, opponents[0], food)
 	}

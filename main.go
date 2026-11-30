@@ -145,7 +145,7 @@ type snakeProfile struct {
 func profileFor(mode string) (snakeProfile, bool) {
 	switch mode {
 	case "duel":
-		return snakeProfile{version: "go-7", color: "#426B49"}, true
+		return snakeProfile{version: "go-8", color: "#426B49"}, true
 	case "standard":
 		return standardProfile(), true
 	case "royale":
