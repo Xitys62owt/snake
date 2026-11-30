@@ -123,6 +123,9 @@ type turnTiming struct {
 	seen     time.Time
 }
 
+const maxSearchBudget = 125 * time.Millisecond
+const responseReserve = 175 * time.Millisecond
+
 type snakeServer struct {
 	tailWeight float64
 	searchSlot chan struct{}
@@ -142,18 +145,18 @@ func (s *snakeServer) budget(p *moveInput, started time.Time) (time.Duration, ti
 	s.mu.Lock()
 	previous, ok := s.timing[p.Game.ID]
 	s.mu.Unlock()
-	network := 75 * time.Millisecond
+	network := 100 * time.Millisecond
 	if ok && previous.turn < p.Turn && started.Sub(previous.seen) < 10*time.Minute {
-		network = previous.network
+		network = max(network, previous.network)
 		if previous.turn == p.Turn-1 {
 			observed, err := strconv.ParseFloat(strings.Trim(string(p.You.Latency), "\""), 64)
 			if err == nil && observed > 0 && observed <= 10000 {
 				sample := max(0, time.Duration(observed*float64(time.Millisecond))-previous.response)
-				network = max(sample, (network*3+sample)/4)
+				network = max(100*time.Millisecond, sample, (network*7+sample)/8)
 			}
 		}
 	}
-	return max(0, min(200*time.Millisecond, timeout*2/5, timeout-100*time.Millisecond-network)), network
+	return max(0, min(maxSearchBudget, timeout*2/5, timeout-responseReserve-network)), network
 }
 
 func (s *snakeServer) remember(id string, timing turnTiming) {
@@ -219,7 +222,7 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 func (s *snakeServer) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"apiversion": "1", "color": "#426B49", "version": "go-3"})
+		writeJSON(w, map[string]string{"apiversion": "1", "color": "#426B49", "version": "go-4"})
 	})
 	mux.HandleFunc("POST /start", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]string{}) })
 	mux.HandleFunc("POST /move", s.move)

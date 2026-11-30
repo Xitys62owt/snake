@@ -108,17 +108,24 @@ func TestLatencyBudgetUsesPreviousTurn(t *testing.T) {
 	var input moveInput
 	input.Game.ID, input.Game.Timeout, input.Turn = "match", 500, 8
 	now := time.Now()
-	if budget, _ := server.budget(&input, now); budget != 200*time.Millisecond {
+	if budget, _ := server.budget(&input, now); budget != 125*time.Millisecond {
 		t.Fatalf("initial budget: %v", budget)
 	}
-	server.remember("match", turnTiming{turn: 7, response: 200 * time.Millisecond, network: 75 * time.Millisecond, seen: now.Add(-time.Second)})
+	server.remember("match", turnTiming{turn: 7, response: 125 * time.Millisecond, network: 100 * time.Millisecond, seen: now.Add(-time.Second)})
 	input.You.Latency = json.RawMessage(`"480"`)
-	if budget, overhead := server.budget(&input, now); budget != 120*time.Millisecond || overhead != 280*time.Millisecond {
+	if budget, overhead := server.budget(&input, now); budget != 0 || overhead != 355*time.Millisecond {
 		t.Fatalf("unexpected budget %v and overhead %v", budget, overhead)
 	}
+	server.remember("match", turnTiming{turn: 8, response: time.Millisecond, network: 355 * time.Millisecond, seen: now})
 	input.Turn = 9
-	if budget, _ := server.budget(&input, now); budget != 200*time.Millisecond {
-		t.Fatalf("used latency from a missing turn: %v", budget)
+	input.You.Latency = json.RawMessage(`"101"`)
+	if budget, overhead := server.budget(&input, now.Add(time.Second)); budget != 1875*time.Microsecond || overhead != 323125*time.Microsecond {
+		t.Fatalf("expected gradual recovery after a spike, got budget %v and overhead %v", budget, overhead)
+	}
+	input.Turn = 10
+	input.You.Latency = json.RawMessage(`"900"`)
+	if budget, overhead := server.budget(&input, now.Add(time.Second)); budget != 0 || overhead != 355*time.Millisecond {
+		t.Fatalf("used latency from a missing turn: budget %v and overhead %v", budget, overhead)
 	}
 }
 

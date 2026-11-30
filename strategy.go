@@ -586,7 +586,7 @@ func (s *solver) searchDepth(a, b *snakeState, food cells) int {
 
 func (s *solver) choose(own *snakeState, opponents []*snakeState, food cells) (direction, completedDepth int) {
 	direction = s.fallback(own, opponents, food)
-	if len(opponents) != 1 {
+	if len(opponents) != 1 || s.expired() {
 		return direction, 0
 	}
 	rival := opponents[0]
