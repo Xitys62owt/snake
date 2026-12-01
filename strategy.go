@@ -82,6 +82,7 @@ type solver struct {
 	constrictor    bool
 	tailWeight     float64
 	duelEvaluation arenaEvaluation
+	rootMoveCosts  [4]float64
 	deadline       time.Time
 	done           <-chan struct{}
 	snakes         map[uint64]*snakeState
@@ -333,6 +334,18 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 	return score
 }
 
+func (s *solver) straightHitsWall(own *snakeState) bool {
+	if len(own.body) < 2 || own.head() == own.body[1] {
+		return false
+	}
+	for direction, cell := range s.grid.neighbors[own.body[1]] {
+		if cell == own.head() {
+			return s.grid.neighbors[own.head()][direction] < 0
+		}
+	}
+	return false
+}
+
 func (s *solver) fallback(own *snakeState, opponents []*snakeState, food cells) int {
 	g := s.grid
 	var blocked cells
@@ -375,7 +388,7 @@ func (s *solver) fallback(own *snakeState, opponents []*snakeState, food cells) 
 			}
 			frontier, n = g.advance(frontier, &free, &seen)
 		}
-		score := float64(area) + s.condition(next, area, distanceToFood, g.any(remainingFood)) + 2.5*float64(shortExits)
+		score := float64(area) + s.condition(next, area, distanceToFood, g.any(remainingFood)) + 2.5*float64(shortExits) - s.rootMoveCosts[move.direction]
 		if threats[next.head()] >= len(next.body) {
 			score -= 1000
 		}
@@ -411,6 +424,20 @@ func (s *solver) expired() bool {
 	default:
 		return !time.Now().Before(s.deadline)
 	}
+}
+
+func (s *solver) rootMoveCost(ply, direction int) float64 {
+	if ply == 0 {
+		return s.rootMoveCosts[direction]
+	}
+	return 0
+}
+
+func adjustPositionalScore(score, adjustment float64) float64 {
+	if score > -winScore/2 && score < winScore/2 {
+		return score + adjustment
+	}
+	return score
 }
 
 func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int, lowerBound, upperBound float64) (float64, int, bool) {
@@ -457,7 +484,8 @@ func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int,
 	}
 	best, direction := -infinity, own[0].direction
 	for _, move := range own {
-		alpha, worst := max(lowerBound, best), infinity
+		cost := s.rootMoveCost(ply, move.direction)
+		alpha, worst := adjustPositionalScore(max(lowerBound, best), cost), infinity
 		for _, reply := range rival {
 			if s.expired() {
 				return 0, 0, false
@@ -493,6 +521,7 @@ func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int,
 		if move.direction == tailDirection && math.Abs(worst) < winScore/2 && worst != drawScore {
 			worst += 10 * s.pursuit(a)
 		}
+		worst = adjustPositionalScore(worst, -cost)
 		if worst > best {
 			best, direction = worst, move.direction
 		}

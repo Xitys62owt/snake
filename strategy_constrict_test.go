@@ -14,13 +14,13 @@ func TestConstrictTurnsAtWall(t *testing.T) {
 	g := boardGrid(5, 5, false)
 	s := newSolver(g, cells{}, 0, true, 0, context.Background(), time.Now().Add(time.Second))
 	own := s.intern([]int{24, 19, 19}, 100)
-	if !s.constrictStraightHitsWall(own) {
+	if !s.straightHitsWall(own) {
 		t.Fatal("repeating up from the top edge would hit the wall")
 	}
-	if !s.constrictStraightHitsWall(s.intern([]int{24, 23, 23}, 100)) {
+	if !s.straightHitsWall(s.intern([]int{24, 23, 23}, 100)) {
 		t.Fatal("repeating right from the top-right corner would hit the wall")
 	}
-	if s.constrictStraightHitsWall(s.intern([]int{23, 22, 22}, 100)) {
+	if s.straightHitsWall(s.intern([]int{23, 22, 22}, 100)) {
 		t.Fatal("moving parallel to the top edge still has room")
 	}
 	profile := constrictProfile()

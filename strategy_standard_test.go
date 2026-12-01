@@ -47,7 +47,7 @@ func TestStandardOpeningEatsWhenOpponentsAreFar(t *testing.T) {
 }
 
 func TestArenaProfilesAdvertiseVersion(t *testing.T) {
-	for mode, version := range map[string]string{"duel": "go-4", "standard": "standard-2", "royale": "royale-2", "constrict": "constrict-3"} {
+	for mode, version := range map[string]string{"duel": "go-4", "standard": "standard-2", "royale": "royale-3", "constrict": "constrict-3"} {
 		profile, ok := profileFor(mode)
 		if !ok {
 			t.Fatalf("missing %s profile", mode)

@@ -42,10 +42,13 @@ func (s *solver) searchArena(own *snakeState, opponents []*snakeState, food cell
 	var joint [4]motion
 	for _, move := range ours.options[:ours.count] {
 		joint[0] = move
-		worst, ok := s.searchReplies(joint[:len(opponents)+1], choices[:len(opponents)], food, evaluate, depth, ply, max(alpha, best))
+		cost := s.rootMoveCost(ply, move.direction)
+		bound := adjustPositionalScore(max(alpha, best), cost)
+		worst, ok := s.searchReplies(joint[:len(opponents)+1], choices[:len(opponents)], food, evaluate, depth, ply, bound)
 		if !ok {
 			return 0, 0, false
 		}
+		worst = adjustPositionalScore(worst, -cost)
 		if worst > best {
 			best, direction = worst, move.direction
 		}

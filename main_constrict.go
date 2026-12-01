@@ -8,7 +8,7 @@ func constrictProfile() snakeProfile {
 			return s.choose(own, opponents, food)
 		}
 		budget := 25 * time.Millisecond
-		if s.constrictStraightHitsWall(own) {
+		if s.straightHitsWall(own) {
 			budget = 4 * time.Millisecond
 		}
 		deadline := time.Now().Add(budget)

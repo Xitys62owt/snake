@@ -1,5 +1,26 @@
 package main
 
+func (s *solver) royaleEdgeCosts(head, untilShrink int) (costs [4]float64) {
+	g := s.grid
+	for direction, next := range g.neighbors[head] {
+		if next < 0 {
+			continue
+		}
+		if g.neighbors[next][direction] < 0 {
+			costs[direction] += 30
+		}
+		if s.hazards.has(next) {
+			costs[direction] += 8
+		} else if s.royaleMargin(next) == 0 {
+			costs[direction] += 7
+			if untilShrink > 0 && untilShrink <= 4 {
+				costs[direction] += 9
+			}
+		}
+	}
+	return
+}
+
 func (s *solver) royaleReach(own *snakeState, free, food cells) (area, foodCost, safeCost int) {
 	g := s.grid
 	var pending [101]cells
@@ -49,6 +70,14 @@ func (s *solver) evaluateRoyale(own *snakeState, opponents []*snakeState, food c
 	}
 	safeArea, territory, _, _ := s.arenaTerritory(own, opponents, safeFree, cells{})
 	head := own.head()
+	exits := g.intersect(g.adjacent[head], safeFree)
+	for _, rival := range opponents {
+		if len(rival.body) >= len(own.body) {
+			for word := range g.words {
+				exits[word] &^= g.adjacent[rival.head()][word]
+			}
+		}
+	}
 	margin := s.royaleMargin(head)
 	marginWeight := 1.0
 	if untilShrink > 0 && untilShrink <= 4 {
@@ -59,9 +88,10 @@ func (s *solver) evaluateRoyale(own *snakeState, opponents []*snakeState, food c
 		0.4*float64(own.health) + 3*float64(min(20, len(own.body))) - 12*float64(len(opponents)) +
 		marginWeight*float64(margin) - hunger*float64(min(foodCost, 35)) -
 		4*float64(max(0, len(own.body)+1-area))
-	if !g.wrapped {
-		score -= marginWeight * float64(4*max(0, 2-margin))
+	if !g.wrapped || g.any(s.hazards) {
+		score -= marginWeight * float64(5*max(0, 2-margin))
 	}
+	score -= 10 * float64(max(0, 2-g.count(exits)))
 	if g.any(food) && foodCost > own.health {
 		score -= 2 * float64(max(0, 42-own.health))
 	}
@@ -83,7 +113,7 @@ func (s *solver) evaluateRoyale(own *snakeState, opponents []*snakeState, food c
 }
 
 func (s *solver) royaleMargin(head int) int {
-	if s.hazards.has(head) || s.grid.wrapped {
+	if s.hazards.has(head) {
 		return 0
 	}
 	margin := max(s.grid.width, s.grid.height)

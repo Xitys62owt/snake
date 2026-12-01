@@ -75,3 +75,41 @@ func TestRoyaleMarginTracksAsymmetricSafeZone(t *testing.T) {
 		t.Fatalf("got margins at the zone edge and middle %d and %d, want 0 and 1", edge, middle)
 	}
 }
+
+func TestRoyaleAvoidsOuterRowFoodWhenItCanStayInside(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	var hazards, food cells
+	for x := range g.width {
+		hazards.add(x)
+	}
+	food.add(7)
+	food.add(118)
+	s := newSolver(g, hazards, 14, false, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{107, 106, 95}, 59)
+	rivals := []*snakeState{
+		s.intern([]int{57, 46, 35, 24, 25, 26, 27, 38}, 92),
+		s.intern([]int{85, 84, 83, 82, 81}, 65),
+		s.intern([]int{73, 72, 61, 50, 39, 40, 51, 62}, 86),
+	}
+	input := &moveInput{Turn: 41}
+	input.Game.Map = "royale"
+	input.Game.Ruleset.Settings.Royale.ShrinkEveryNTurns = 25
+	direction, _ := royaleProfile().choose(s, own, rivals, food, input)
+	next := g.neighbors[own.head()][direction]
+	if next < 0 || s.royaleMargin(next) < 1 {
+		t.Fatalf("got %s, want a move away from the outer row", directions[direction])
+	}
+}
+
+func TestRoyaleEdgeCostsRiseNearShrink(t *testing.T) {
+	g := boardGrid(7, 7, false)
+	var hazards cells
+	for y := range g.height {
+		hazards.add(y * g.width)
+	}
+	s := newSolver(g, hazards, 14, false, 0, context.Background(), time.Now().Add(time.Second))
+	far, soon := s.royaleEdgeCosts(23, 12), s.royaleEdgeCosts(23, 2)
+	if far[3] <= far[1] || soon[3] <= far[3] || soon[1] != far[1] {
+		t.Fatalf("got edge and inward costs %v before shrink and %v near shrink", far, soon)
+	}
+}
