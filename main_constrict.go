@@ -3,15 +3,14 @@ package main
 import "time"
 
 func constrictProfile() snakeProfile {
-	return snakeProfile{version: "constrict-3", color: "#983D55", choose: func(s *solver, own *snakeState, opponents []*snakeState, food cells, _ *moveInput) (int, int) {
+	return snakeProfile{version: "constrict-4", color: "#983D55", choose: func(s *solver, own *snakeState, opponents []*snakeState, food cells, input *moveInput) (int, int) {
 		if !s.constrictor {
 			return s.choose(own, opponents, food)
 		}
-		budget := 25 * time.Millisecond
-		if s.straightHitsWall(own) {
-			budget = 4 * time.Millisecond
+		if s.expired() || s.constrictStraightBlocked(own, opponents) || input.Game.Timeout > 0 && input.previousLatency() >= float64(input.Game.Timeout) {
+			return s.constrictQuickMove(own, opponents), 0
 		}
-		deadline := time.Now().Add(budget)
+		deadline := time.Now().Add(25 * time.Millisecond)
 		if deadline.Before(s.deadline) {
 			s.deadline = deadline
 		}

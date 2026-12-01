@@ -174,14 +174,21 @@ func (s *snakeServer) budget(p *moveInput, started time.Time) (time.Duration, ti
 	if ok && previous.turn < p.Turn && started.Sub(previous.seen) < 10*time.Minute {
 		network = max(network, previous.network)
 		if previous.turn == p.Turn-1 {
-			observed, err := strconv.ParseFloat(strings.Trim(string(p.You.Latency), "\""), 64)
-			if err == nil && observed > 0 && observed <= 10000 {
+			if observed := p.previousLatency(); observed > 0 {
 				sample := max(0, time.Duration(observed*float64(time.Millisecond))-previous.response)
 				network = max(100*time.Millisecond, sample, (network*7+sample)/8)
 			}
 		}
 	}
 	return max(0, min(maxSearchBudget, timeout*2/5, timeout-responseReserve-network)), network
+}
+
+func (p *moveInput) previousLatency() float64 {
+	latency, err := strconv.ParseFloat(strings.Trim(string(p.You.Latency), "\""), 64)
+	if err == nil && latency > 0 && latency <= 10000 {
+		return latency
+	}
+	return 0
 }
 
 func (s *snakeServer) remember(id string, timing turnTiming) {
@@ -241,10 +248,16 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 			direction, depth = engine.choose(own, opponents, board.food)
 		}
 	default:
-		direction = engine.fallback(own, opponents, board.food)
+		if board.constrictor {
+			direction = engine.constrictQuickMove(own, opponents)
+		} else {
+			direction = engine.fallback(own, opponents, board.food)
+		}
 	}
 	if board.constrictor {
-		direction = engine.constrictKeepOnBoard(own, opponents, direction)
+		if safe := engine.constrictValidateMove(own, opponents, direction); safe != direction {
+			direction, depth = safe, 0
+		}
 	}
 	w.Header().Set("X-Battlesnake-Depth", strconv.Itoa(depth))
 	writeJSON(w, map[string]string{"move": directions[direction]})

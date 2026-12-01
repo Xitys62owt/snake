@@ -38,21 +38,71 @@ func (g *grid) exactConstrictPath(head int, remaining cells) int {
 
 const constrictPlayers = 4
 
-func (s *solver) constrictKeepOnBoard(own *snakeState, opponents []*snakeState, direction int) int {
-	neighbors := s.grid.neighbors[own.head()]
-	if neighbors[direction] >= 0 {
+func (s *solver) constrictStraightBlocked(own *snakeState, opponents []*snakeState) bool {
+	if len(own.body) < 2 || own.head() == own.body[1] {
+		return false
+	}
+	for direction, cell := range s.grid.neighbors[own.body[1]] {
+		if cell == own.head() {
+			next := s.grid.neighbors[cell][direction]
+			return next < 0 || !s.arenaFree(own, opponents, true).has(next)
+		}
+	}
+	return false
+}
+
+func (s *solver) constrictValidateMove(own *snakeState, opponents []*snakeState, direction int) int {
+	next := s.grid.neighbors[own.head()][direction]
+	if next >= 0 && s.arenaFree(own, opponents, true).has(next) {
 		return direction
 	}
-	fallback := s.fallback(own, opponents, cells{})
-	if neighbors[fallback] >= 0 {
-		return fallback
+	return s.constrictQuickMove(own, opponents)
+}
+
+func (s *solver) constrictQuickMove(own *snakeState, opponents []*snakeState) int {
+	g := s.grid
+	neighbors := s.grid.neighbors[own.head()]
+	free := s.arenaFree(own, opponents, true)
+	costs := s.constrictRepeatCosts(own.head(), free)
+	var threats cells
+	for _, rival := range opponents {
+		if len(rival.body) >= len(own.body) {
+			for word := range g.words {
+				threats[word] |= g.adjacent[rival.head()][word]
+			}
+		}
 	}
+	direction, best := 0, -infinity
 	for dir, cell := range neighbors {
-		if cell >= 0 {
-			return dir
+		if cell < 0 {
+			continue
+		}
+		score := -2.0 * winScore
+		if free.has(cell) {
+			_, room, _ := g.arenaReach(cell, free, cells{})
+			exits := g.count(g.intersect(g.adjacent[cell], free))
+			score = float64(room+5*exits) - costs[dir]
+			if threats.has(cell) {
+				score -= winScore
+			}
+		}
+		if score > best {
+			direction, best = dir, score
 		}
 	}
 	return direction
+}
+
+func (s *solver) constrictRepeatCosts(head int, free cells) [4]float64 {
+	var costs [4]float64
+	for dir, cell := range s.grid.neighbors[head] {
+		if cell >= 0 && free.has(cell) {
+			if next := s.grid.neighbors[cell][dir]; next < 0 || !free.has(next) {
+				costs[dir] = 12
+			}
+		}
+	}
+	return costs
 }
 
 type constrictBoard struct {
@@ -65,8 +115,9 @@ type constrictBoard struct {
 
 func (s *solver) chooseConstrict(own *snakeState, opponents []*snakeState) (int, int) {
 	if len(opponents) >= constrictPlayers {
-		return s.fallback(own, opponents, cells{}), 0
+		return s.constrictQuickMove(own, opponents), 0
 	}
+	s.rootMoveCosts = s.constrictRepeatCosts(own.head(), s.arenaFree(own, opponents, true))
 	board := constrictBoard{heads: [constrictPlayers]int{-1, -1, -1, -1}}
 	for i, snake := range append([]*snakeState{own}, opponents...) {
 		n := len(snake.body)
@@ -89,7 +140,7 @@ func (s *solver) chooseConstrict(own *snakeState, opponents []*snakeState) (int,
 		moved := board
 		moved.heads[0] = cell
 		moved.bodies[0].add(cell)
-		value := moved.evaluate(s.grid)
+		value := moved.evaluate(s.grid) - s.rootMoveCosts[dir]
 		for i := 1; i < constrictPlayers; i++ {
 			head := board.heads[i]
 			if head >= 0 && board.lengths[i] >= board.lengths[0] && s.grid.adjacent[head].has(cell) {
@@ -262,7 +313,10 @@ func (s *solver) searchConstrict(b constrictBoard, depth, ply, preferred int, al
 	for _, dir := range moves[0][:counts[0]] {
 		var next [constrictPlayers]int
 		next[0] = s.constrictTarget(b.heads[0], dir)
-		score := s.constrictReplies(&b, &moves, &counts, &next, 1, depth, ply, max(alpha, best), beta)
+		cost := s.rootMoveCost(ply, max(0, dir))
+		bound := adjustPositionalScore(max(alpha, best), cost)
+		score := s.constrictReplies(&b, &moves, &counts, &next, 1, depth, ply, bound, beta)
+		score = adjustPositionalScore(score, -cost)
 		if score > best {
 			best, direction = score, max(0, dir)
 		}

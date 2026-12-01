@@ -24,9 +24,40 @@ func TestConstrictTurnsAtWall(t *testing.T) {
 		t.Fatal("moving parallel to the top edge still has room")
 	}
 	profile := constrictProfile()
-	direction, _ := profile.choose(s, own, nil, cells{}, &moveInput{})
-	if directions[direction] != "left" {
-		t.Fatalf("got %s, want the only free move left", directions[direction])
+	direction, depth := profile.choose(s, own, nil, cells{}, &moveInput{})
+	if directions[direction] != "left" || depth != 0 {
+		t.Fatalf("got %s at depth %d, want a quick left turn", directions[direction], depth)
+	}
+}
+
+func TestConstrictTurnsBeforeOpponentTail(t *testing.T) {
+	g := boardGrid(7, 7, false)
+	s := newSolver(g, cells{}, 0, true, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{24, 17, 10, 10}, 100)
+	rival := s.intern([]int{32, 39, 38, 31}, 100)
+	opponents := []*snakeState{rival}
+	if !s.constrictStraightBlocked(own, opponents) {
+		t.Fatal("the opponent's tail occupies the cell straight ahead")
+	}
+	direction, depth := constrictProfile().choose(s, own, opponents, cells{}, &moveInput{})
+	if directions[direction] != "left" || depth != 0 {
+		t.Fatalf("got %s at depth %d, want a quick left turn", directions[direction], depth)
+	}
+	if checked := s.constrictValidateMove(own, opponents, 0); checked != direction {
+		t.Fatalf("guard returned %s for a move into an occupied tail", directions[checked])
+	}
+}
+
+func TestConstrictUsesQuickMoveAfterTimeout(t *testing.T) {
+	g := boardGrid(7, 7, false)
+	s := newSolver(g, cells{}, 0, true, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{24, 17, 10, 10}, 100)
+	input := &moveInput{}
+	input.Game.Timeout = 500
+	input.You.Latency = json.RawMessage(`"500"`)
+	_, depth := constrictProfile().choose(s, own, nil, cells{}, input)
+	if depth != 0 {
+		t.Fatalf("got depth %d, want a quick move after the reported timeout", depth)
 	}
 }
 
