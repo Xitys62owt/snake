@@ -38,6 +38,35 @@ func (g *grid) exactConstrictPath(head int, remaining cells) int {
 
 const constrictPlayers = 4
 
+func (s *solver) constrictStraightHitsWall(own *snakeState) bool {
+	if len(own.body) < 2 || own.head() == own.body[1] {
+		return false
+	}
+	for direction, cell := range s.grid.neighbors[own.body[1]] {
+		if cell == own.head() {
+			return s.grid.neighbors[own.head()][direction] < 0
+		}
+	}
+	return false
+}
+
+func (s *solver) constrictKeepOnBoard(own *snakeState, opponents []*snakeState, direction int) int {
+	neighbors := s.grid.neighbors[own.head()]
+	if neighbors[direction] >= 0 {
+		return direction
+	}
+	fallback := s.fallback(own, opponents, cells{})
+	if neighbors[fallback] >= 0 {
+		return fallback
+	}
+	for dir, cell := range neighbors {
+		if cell >= 0 {
+			return dir
+		}
+	}
+	return direction
+}
+
 type constrictBoard struct {
 	heads   [constrictPlayers]int
 	lengths [constrictPlayers]int

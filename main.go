@@ -243,6 +243,9 @@ func (s *snakeServer) move(w http.ResponseWriter, r *http.Request) {
 	default:
 		direction = engine.fallback(own, opponents, board.food)
 	}
+	if board.constrictor {
+		direction = engine.constrictKeepOnBoard(own, opponents, direction)
+	}
 	w.Header().Set("X-Battlesnake-Depth", strconv.Itoa(depth))
 	writeJSON(w, map[string]string{"move": directions[direction]})
 	s.remember(input.Game.ID, turnTiming{input.Turn, time.Since(started), network, started})

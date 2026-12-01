@@ -2,9 +2,64 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestConstrictTurnsAtWall(t *testing.T) {
+	g := boardGrid(5, 5, false)
+	s := newSolver(g, cells{}, 0, true, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{24, 19, 19}, 100)
+	if !s.constrictStraightHitsWall(own) {
+		t.Fatal("repeating up from the top edge would hit the wall")
+	}
+	if !s.constrictStraightHitsWall(s.intern([]int{24, 23, 23}, 100)) {
+		t.Fatal("repeating right from the top-right corner would hit the wall")
+	}
+	if s.constrictStraightHitsWall(s.intern([]int{23, 22, 22}, 100)) {
+		t.Fatal("moving parallel to the top edge still has room")
+	}
+	profile := constrictProfile()
+	direction, _ := profile.choose(s, own, nil, cells{}, &moveInput{})
+	if directions[direction] != "left" {
+		t.Fatalf("got %s, want the only free move left", directions[direction])
+	}
+}
+
+func TestConstrictTrappedCornerResponseStaysOnBoard(t *testing.T) {
+	const payload = `{
+		"game":{"ruleset":{"name":"constrictor"},"timeout":500},
+		"board":{"width":5,"height":5,"snakes":[
+			{"id":"rival","health":100,"body":[{"x":3,"y":4},{"x":3,"y":3},{"x":3,"y":3}]}
+		]},
+		"you":{"id":"own","health":100,"body":[{"x":4,"y":4},{"x":4,"y":3},{"x":4,"y":3}]}
+	}`
+	for _, scenario := range []struct {
+		name string
+		busy bool
+	}{{"search", false}, {"busy fallback", true}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			server := newServer(0)
+			server.profile = constrictProfile()
+			if scenario.busy {
+				server.searchSlot <- struct{}{}
+			}
+			response := httptest.NewRecorder()
+			server.handler().ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/move", strings.NewReader(payload)))
+			var result map[string]string
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK {
+				t.Fatalf("got status %d and body %s", response.Code, response.Body)
+			}
+			if move := result["move"]; move != "left" && move != "down" {
+				t.Fatalf("got %q, only left and down stay on the board", move)
+			}
+		})
+	}
+}
 
 func TestConstrictLongestPathCannotRevisitJunction(t *testing.T) {
 	g := boardGrid(5, 5, false)
