@@ -16,12 +16,32 @@ func TestRoyaleFoodReachCountsHazardDamage(t *testing.T) {
 	food.add(13)
 	s := newSolver(g, hazards, 14, false, 0, context.Background(), time.Now().Add(time.Second))
 	own := s.intern([]int{11, 10, 15}, 4)
-	if _, cost := s.royaleReach(own, free, food); cost != 4 {
+	if _, cost, _ := s.royaleReach(own, free, food); cost != 4 {
 		t.Fatalf("got food cost %d, want 4 via the safe path", cost)
 	}
 	food.add(12)
-	if _, cost := s.royaleReach(own, free, food); cost != 1 {
+	if _, cost, _ := s.royaleReach(own, free, food); cost != 1 {
 		t.Fatalf("got food cost %d, want 1 to food on a hazard", cost)
+	}
+}
+
+func TestRoyaleReturnToSafetyRequiresHealthForTheWholeRoute(t *testing.T) {
+	g := boardGrid(5, 5, false)
+	var hazards, corridor cells
+	for _, tile := range []int{10, 11, 12} {
+		hazards.add(tile)
+	}
+	for _, tile := range []int{11, 12, 13} {
+		corridor.add(tile)
+	}
+	s := newSolver(g, hazards, 14, false, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{10, 5, 0}, 32)
+	if _, _, safeCost := s.royaleReach(own, corridor, cells{}); safeCost != 31 {
+		t.Fatalf("got safe route cost %d, want 31", safeCost)
+	}
+	own = s.intern(own.body, 31)
+	if _, _, safeCost := s.royaleReach(own, corridor, cells{}); safeCost <= own.health {
+		t.Fatalf("route costing %d must not count as survivable with %d health", safeCost, own.health)
 	}
 }
 

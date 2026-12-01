@@ -3,7 +3,7 @@ package main
 import "strings"
 
 func royaleProfile() snakeProfile {
-	return snakeProfile{version: "royale-1", color: "#405CAA", choose: func(s *solver, own *snakeState, opponents []*snakeState, food cells, input *moveInput) (int, int) {
+	return snakeProfile{version: "royale-2", color: "#405CAA", choose: func(s *solver, own *snakeState, opponents []*snakeState, food cells, input *moveInput) (int, int) {
 		if !strings.Contains(input.Game.Ruleset.Name+" "+input.Game.Map, "royale") {
 			return s.choose(own, opponents, food)
 		}
