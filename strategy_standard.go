@@ -200,6 +200,25 @@ func (s *solver) arenaTerritory(own *snakeState, opponents []*snakeState, free, 
 }
 
 func (s *solver) evaluateStandard(own *snakeState, opponents []*snakeState, food cells) float64 {
+	return s.standardScore(own, opponents, food, 0)
+}
+
+func (s *solver) standardHasRoomToOpen(own *snakeState, opponents []*snakeState, food cells) bool {
+	g := s.grid
+	if !g.any(food) || g.wrapped || g.any(s.hazards) {
+		return false
+	}
+	x, y := own.head()%g.width, own.head()/g.width
+	for _, rival := range opponents {
+		dx, dy := x-rival.head()%g.width, y-rival.head()/g.width
+		if max(dx, -dx)+max(dy, -dy) < 6 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *solver) standardScore(own *snakeState, opponents []*snakeState, food cells, initialLength int) float64 {
 	g := s.grid
 	free := s.arenaFree(own, opponents, false)
 	area, territory, distance, nearest := s.arenaTerritory(own, opponents, free, food)
@@ -215,7 +234,12 @@ func (s *solver) evaluateStandard(own *snakeState, opponents []*snakeState, food
 	}
 	hunger := float64(max(0, 70-own.health)) / 12
 	foodScore := -hunger * float64(min(24, min(distance, nearest+3)))
-	return 1.4*float64(territory) + 0.3*float64(area) + 5*float64(g.count(exits)) +
+	exitCount := g.count(exits)
+	if initialLength > 0 && exitCount >= 2 && territory >= len(own.body)+2 {
+		growth := min(2, max(0, len(own.body)-initialLength))
+		foodScore += 36*float64(growth) + float64((2-growth)*4*max(0, 4-distance))
+	}
+	return 1.4*float64(territory) + 0.3*float64(area) + 5*float64(exitCount) +
 		4*float64(max(-8, min(8, len(own.body)-longest))) - 14*float64(len(opponents)) + foodScore +
 		s.condition(own, area, nearest, g.any(food))
 }

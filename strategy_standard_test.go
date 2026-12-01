@@ -22,8 +22,32 @@ func TestStandardAvoidsThirdSnakeHeadCollision(t *testing.T) {
 	}
 }
 
+func TestStandardOpeningEatsWhenOpponentsAreFar(t *testing.T) {
+	g := boardGrid(11, 11, false)
+	s := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
+	own := s.intern([]int{56, 56, 56}, 100)
+	rivals := []*snakeState{s.intern([]int{20, 20, 20}, 100), s.intern([]int{108, 108, 108}, 100)}
+	var food cells
+	food.add(55)
+
+	profile := standardProfile()
+	direction, _ := profile.choose(s, own, rivals, food, &moveInput{Turn: 0})
+	if directions[direction] != "left" {
+		t.Fatalf("got %s, want the opening food to the left", directions[direction])
+	}
+	grown := s.intern([]int{55, 56, 56, 56}, 100)
+	base := s.evaluateStandard(grown, rivals, cells{})
+	if opening := s.standardScore(grown, rivals, cells{}, len(own.body)); opening <= base {
+		t.Fatalf("safe opening growth should raise the score, got %v versus %v", opening, base)
+	}
+	rivals[0] = s.intern([]int{61, 61, 61}, 100)
+	if s.standardHasRoomToOpen(own, rivals, food) {
+		t.Fatal("opening bonus should be disabled with an opponent five steps away")
+	}
+}
+
 func TestArenaProfilesAdvertiseVersion(t *testing.T) {
-	for mode, version := range map[string]string{"duel": "go-4", "standard": "standard-1", "royale": "royale-1", "constrict": "constrict-2"} {
+	for mode, version := range map[string]string{"duel": "go-4", "standard": "standard-2", "royale": "royale-1", "constrict": "constrict-2"} {
 		profile, ok := profileFor(mode)
 		if !ok {
 			t.Fatalf("missing %s profile", mode)
