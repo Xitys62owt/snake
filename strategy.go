@@ -14,9 +14,6 @@ const infinity = 1e9
 const maximumDepth = 14
 const pocketDepth = 24
 const pocketArea = 12
-const wallExitPenalty = 64
-const wallThreatRange = 7
-const growthFoodHorizon = 7
 
 var directions = [4]string{"up", "right", "down", "left"}
 
@@ -79,21 +76,19 @@ type entry struct {
 }
 
 type solver struct {
-	grid             *grid
-	hazards          cells
-	hazardDamage     int
-	constrictor      bool
-	tailWeight       float64
-	duelEvaluation   arenaEvaluation
-	rootWallPenalty  [4]float64
-	prioritizeGrowth bool
-	deadline         time.Time
-	done             <-chan struct{}
-	snakes           map[uint64]*snakeState
-	nextID           uint32
-	movement         map[movesKey]moves
-	evaluated        map[stateKey]float64
-	searched         map[searchKey]entry
+	grid           *grid
+	hazards        cells
+	hazardDamage   int
+	constrictor    bool
+	tailWeight     float64
+	duelEvaluation arenaEvaluation
+	deadline       time.Time
+	done           <-chan struct{}
+	snakes         map[uint64]*snakeState
+	nextID         uint32
+	movement       map[movesKey]moves
+	evaluated      map[stateKey]float64
+	searched       map[searchKey]entry
 }
 
 func newSolver(g *grid, hazards cells, damage int, constrictor bool, tailWeight float64, ctx context.Context, deadline time.Time) *solver {
@@ -269,9 +264,7 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 	aCount, bCount := 1, 1
 	aSize, bSize, aExits, bExits := 0, 0, 0, 0
 	aFood, bFood := g.size+1, g.size+1
-	aGrowthFood, bGrowthFood := growthFoodHorizon, growthFoodHorizon
 	hasFood := g.any(food)
-	trackGrowthFood := s.prioritizeGrowth && hasFood
 	difference := len(a.body) - len(b.body)
 	tailWeight, tailBonus := s.pursuit(a), 0.0
 	if tailWeight > 0 {
@@ -284,21 +277,18 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 	for distance := 0; aCount > 0 || bCount > 0; distance++ {
 		aSize += aCount
 		bSize += bCount
-		var aFoodHit, bFoodHit, aGrowthHit, bGrowthHit, tailHit uint64
+		var aFoodHit, bFoodHit, tailHit uint64
 		for i := range g.words {
 			x, y := aLayer[i]&^claimed[i], bLayer[i]&^claimed[i]
-			aClaim, bClaim := x, y
-			if difference <= 0 {
-				aClaim &^= y
+			if difference > 0 {
+				aRegion[i] |= x
+			} else {
+				aRegion[i] |= x &^ y
 			}
-			if difference >= 0 {
-				bClaim &^= x
-			}
-			aRegion[i] |= aClaim
-			bRegion[i] |= bClaim
-			if trackGrowthFood && distance < growthFoodHorizon {
-				aGrowthHit |= aClaim & food[i]
-				bGrowthHit |= bClaim & food[i]
+			if difference < 0 {
+				bRegion[i] |= y
+			} else {
+				bRegion[i] |= y &^ x
 			}
 			claimed[i] |= aLayer[i] | bLayer[i]
 			aFoodHit |= aLayer[i] & food[i]
@@ -323,12 +313,6 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 		if bFoodHit != 0 && distance < bFood {
 			bFood = distance
 		}
-		if aGrowthHit != 0 && distance < aGrowthFood {
-			aGrowthFood = distance
-		}
-		if bGrowthHit != 0 && distance < bGrowthFood {
-			bGrowthFood = distance
-		}
 		if tailHit != 0 {
 			tailBonus = 12 * tailWeight / float64(1+distance)
 			tailTarget = cells{}
@@ -345,21 +329,8 @@ func (s *solver) evaluate(a, b *snakeState, food cells) float64 {
 		6*float64(max(0, 2-bExits)-max(0, 2-aExits)) + 6*float64(max(-6, min(6, difference))) + 2*float64(difference) +
 		s.escapeRisk(b, bRegion, bTerritory) - s.escapeRisk(a, aRegion, aTerritory) +
 		s.condition(a, aSize, aFood, hasFood) - s.condition(b, bSize, bFood, hasFood) + tailBonus
-	if s.prioritizeGrowth {
-		score += 8 * float64(max(-32, min(3, difference)))
-		if aExits >= 2 && aTerritory >= len(a.body) {
-			score += growthOpportunity(difference, aGrowthFood)
-		}
-		if bExits >= 2 && bTerritory >= len(b.body) {
-			score -= growthOpportunity(-difference, bGrowthFood)
-		}
-	}
 	s.evaluated[key] = score
 	return score
-}
-
-func growthOpportunity(lead, distance int) float64 {
-	return float64(min(3, max(0, 3-lead)) * (growthFoodHorizon - distance))
 }
 
 func (s *solver) fallback(own *snakeState, opponents []*snakeState, food cells) int {
@@ -413,102 +384,6 @@ func (s *solver) fallback(own *snakeState, opponents []*snakeState, food cells) 
 		}
 	}
 	return direction
-}
-
-func (s *solver) duelFallback(own, rival *snakeState, food cells, preferred int) int {
-	target := s.grid.neighbors[own.head()][preferred]
-	if s.constrictor || len(own.body) >= len(rival.body) || target < 0 || !food.has(target) {
-		return preferred
-	}
-	ours, theirs := s.options(own, food), s.options(rival, food)
-	best, direction := -3, preferred
-	for _, move := range ours.options[:ours.count] {
-		if move.next == nil || move.blocks(move.next.head()) {
-			continue
-		}
-		worst := s.duelMoveExits(move, theirs, food)
-		if worst > best || worst == best && move.direction == preferred {
-			best, direction = worst, move.direction
-		}
-	}
-	return direction
-}
-
-func (s *solver) duelMoveExits(move motion, replies moves, food cells) int {
-	win := len(directions) + 1
-	worst := win
-	for _, reply := range replies.options[:replies.count] {
-		nextOwn, nextRival := s.resolve(move, reply)
-		switch {
-		case nextOwn == nil && nextRival == nil:
-			worst = min(worst, -1)
-		case nextOwn == nil:
-			return -2
-		case nextRival != nil:
-			nextFood := food
-			move.removeEatenFood(&nextFood)
-			reply.removeEatenFood(&nextFood)
-			worst = min(worst, s.safeNextMoves(nextOwn, nextRival, nextFood))
-		}
-	}
-	return worst
-}
-
-func (s *solver) safeNextMoves(own, rival *snakeState, food cells) int {
-	ours, theirs := s.options(own, food), s.options(rival, food)
-	count := 0
-	for _, move := range ours.options[:ours.count] {
-		if move.next == nil || move.blocks(move.next.head()) {
-			continue
-		}
-		safe := true
-		for _, reply := range theirs.options[:theirs.count] {
-			if next, _ := s.resolve(move, reply); next == nil {
-				safe = false
-				break
-			}
-		}
-		if safe {
-			count++
-		}
-	}
-	return count
-}
-
-func (s *solver) wallPenalties(own, rival *snakeState, food cells) (penalties [4]float64) {
-	g := s.grid
-	if g.wrapped || s.constrictor || own.health < 45 || len(own.body) >= len(rival.body) {
-		return
-	}
-	margin := func(cell int) int {
-		x, y := cell%g.width, cell/g.width
-		return min(x, y, g.width-1-x, g.height-1-y)
-	}
-	if margin(own.head()) > 3 {
-		return
-	}
-	ours, theirs := s.options(own, food), s.options(rival, food)
-	rivalX, rivalY := rival.head()%g.width, rival.head()/g.width
-	var exits [4]int
-	var nearWall [4]bool
-	best := 0
-	for _, move := range ours.options[:ours.count] {
-		if move.next == nil || move.blocks(move.next.head()) {
-			continue
-		}
-		count := s.duelMoveExits(move, theirs, food)
-		exits[move.direction] = count
-		target := move.next.head()
-		dx, dy := target%g.width-rivalX, target/g.width-rivalY
-		nearWall[move.direction] = margin(target) <= 2 && max(dx, -dx)+max(dy, -dy) <= wallThreatRange
-		best = max(best, count)
-	}
-	for dir, count := range exits {
-		if nearWall[dir] && count >= 0 {
-			penalties[dir] = wallExitPenalty * float64(best-count)
-		}
-	}
-	return
 }
 
 func (s *solver) tailEntry(a, b *snakeState, own, rival []motion) int {
@@ -583,13 +458,6 @@ func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int,
 	best, direction := -infinity, own[0].direction
 	for _, move := range own {
 		alpha, worst := max(lowerBound, best), infinity
-		penalty := 0.0
-		if ply == 0 {
-			penalty = s.rootWallPenalty[move.direction]
-			if math.Abs(alpha) < winScore/2 {
-				alpha += penalty
-			}
-		}
 		for _, reply := range rival {
 			if s.expired() {
 				return 0, 0, false
@@ -624,9 +492,6 @@ func (s *solver) search(a, b *snakeState, food cells, depth, ply, preferred int,
 		}
 		if move.direction == tailDirection && math.Abs(worst) < winScore/2 && worst != drawScore {
 			worst += 10 * s.pursuit(a)
-		}
-		if penalty != 0 && math.Abs(worst) < winScore/2 {
-			worst -= penalty
 		}
 		if worst > best {
 			best, direction = worst, move.direction
@@ -746,12 +611,4 @@ func (s *solver) choose(own *snakeState, opponents []*snakeState, food cells) (d
 		}
 	}
 	return direction, completedDepth
-}
-
-func (s *solver) chooseDuel(own *snakeState, opponents []*snakeState, food cells) (int, int) {
-	s.prioritizeGrowth = len(opponents) == 1 && !s.constrictor && len(own.body)+1 < len(opponents[0].body)
-	if len(opponents) == 1 && s.tailWeight == 0 && !s.expired() {
-		s.rootWallPenalty = s.wallPenalties(own, opponents[0], food)
-	}
-	return s.choose(own, opponents, food)
 }

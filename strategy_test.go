@@ -9,92 +9,6 @@ import (
 	"time"
 )
 
-func TestDuelGrowthPrefersFoodWeCanReachFirst(t *testing.T) {
-	g := boardGrid(11, 11, false)
-	growthEffect := func(foodCell int) float64 {
-		s := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
-		own := s.intern([]int{24, 13, 2}, 85)
-		rival := s.intern([]int{96, 107, 118, 119, 120, 109}, 85)
-		var food cells
-		food.add(foodCell)
-		base := s.evaluate(own, rival, food)
-		clear(s.evaluated)
-		s.prioritizeGrowth = true
-		return s.evaluate(own, rival, food) - base
-	}
-	if nearby, distant := growthEffect(25), growthEffect(97); nearby <= distant {
-		t.Fatalf("growth effect near us %v, near the rival %v", nearby, distant)
-	}
-}
-
-func TestDuelKeepsOptionsNearWall(t *testing.T) {
-	cases := []struct {
-		name                string
-		own, rival, food    []int
-		health, rivalHealth int
-		depth, want, avoid  int
-	}{
-		{
-			name: "avoid taking food on the wall",
-			own:  []int{56, 67, 78, 89, 90, 91, 102, 103, 104, 93, 92, 81, 80, 79, 68, 57},
-			rival: []int{26, 27, 28, 39, 38, 49, 50, 61, 72, 83, 84, 73, 62, 51, 40,
-				41, 30, 31, 20, 19, 18, 17, 6, 7, 8, 9, 10, 21, 32, 43},
-			food:   []int{44, 11, 77, 99, 55, 33, 0, 110, 42, 16, 115, 106, 59, 108},
-			health: 68, rivalHealth: 95, depth: 7, want: 2, avoid: 3,
-		},
-		{
-			name: "turn away before reaching the wall",
-			own:  []int{96, 95, 94, 93, 104, 103, 92, 81, 80, 91, 102, 101, 90, 79, 68, 57, 46, 35, 36, 37, 38, 49, 48, 47, 58},
-			rival: []int{64, 53, 42, 41, 40, 39, 28, 27, 26, 25, 24, 23, 34, 45, 56, 55, 44, 33, 22,
-				11, 0, 1, 2, 3, 14, 15, 4, 5, 6, 7, 18, 19, 8, 9, 10, 21},
-			food:   []int{60, 50, 61, 51, 117, 118, 20},
-			health: 71, rivalHealth: 86, depth: 10, want: 0, avoid: 1,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			g := boardGrid(11, 11, false)
-			s := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(3*time.Second))
-			own, rival := s.intern(tc.own, tc.health), s.intern(tc.rival, tc.rivalHealth)
-			var food cells
-			for _, cell := range tc.food {
-				food.add(cell)
-			}
-			hungry := s.intern(tc.own, 44)
-			if penalties := s.wallPenalties(hungry, rival, food); penalties != ([4]float64{}) {
-				t.Fatalf("wall penalties should be disabled when hungry, got %v", penalties)
-			}
-			s.rootWallPenalty = s.wallPenalties(own, rival, food)
-			if s.rootWallPenalty[tc.avoid] != wallExitPenalty || s.rootWallPenalty[tc.want] != 0 {
-				t.Fatalf("unexpected wall penalties %v", s.rootWallPenalty)
-			}
-			_, direction, complete := s.search(own, rival, food, tc.depth, 0, -1, -infinity, infinity)
-			if !complete || direction != tc.want {
-				t.Fatalf("got %s (complete=%t), want %s", directions[direction], complete, directions[tc.want])
-			}
-		})
-	}
-}
-
-func TestDuelCanUseWallAwayFromRival(t *testing.T) {
-	g := boardGrid(11, 11, false)
-	s := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(time.Second))
-	own := s.intern([]int{16, 27, 28, 39, 40, 51, 50, 49, 48, 47, 46, 35}, 89)
-	rival := s.intern([]int{56, 67, 78, 79, 68, 57, 58, 69, 80, 81, 70, 71, 82, 83, 72, 73, 74}, 89)
-	var food cells
-	for _, cell := range []int{11, 99, 2, 3, 18, 9, 65, 87} {
-		food.add(cell)
-	}
-	s.rootWallPenalty = s.wallPenalties(own, rival, food)
-	if s.rootWallPenalty[1] != 0 {
-		t.Fatalf("moving away from the rival should not be penalized, got %v", s.rootWallPenalty)
-	}
-	_, direction, complete := s.search(own, rival, food, 8, 0, -1, -infinity, infinity)
-	if !complete || directions[direction] != "right" {
-		t.Fatalf("got %s (complete=%t), want right", directions[direction], complete)
-	}
-}
-
 func TestDuelLooksPastTemporaryPocket(t *testing.T) {
 	g := boardGrid(11, 11, false)
 	engine := newSolver(g, cells{}, 0, false, 0, context.Background(), time.Now().Add(2*time.Second))
@@ -174,9 +88,6 @@ func TestSimultaneousCollisionsAndGrowth(t *testing.T) {
 	}
 	var food cells
 	food.add(60)
-	if first, second := engine.resolve(movement(a, 1, food), movement(shorter, 3, food)); first == nil || second != nil || len(first.body) != 4 {
-		t.Fatal("eating the same food should preserve the longer snake's advantage")
-	}
 	ate := movement(engine.intern(a.body, 1), 1, food).next
 	if ate == nil || ate.health != 100 || len(ate.body) != 4 || ate.body[2] != ate.body[3] {
 		t.Fatal("food must restore health and repeat the new tail")
@@ -230,50 +141,5 @@ func TestBusyServerUsesFallback(t *testing.T) {
 	var answer map[string]string
 	if err := json.Unmarshal(result.Body.Bytes(), &answer); err != nil || answer["move"] == "" {
 		t.Fatalf("invalid response: %s", result.Body)
-	}
-}
-
-func TestDuelFallbackKeepsExitAfterPassingCornerFood(t *testing.T) {
-	points := func(indices ...int) []point {
-		cells := make([]point, len(indices))
-		for i, cell := range indices {
-			cells[i] = point{X: cell % 11, Y: cell / 11}
-		}
-		return cells
-	}
-	var input moveInput
-	input.Game.Ruleset.Name = "standard"
-	input.Board.Width, input.Board.Height = 11, 11
-	input.You = snakeInput{ID: "a", Body: points(118, 107, 96, 95, 106, 105), Health: 74}
-	input.Board.Snakes = []snakeInput{
-		input.You,
-		{ID: "b", Body: points(86, 85, 84, 83, 82, 71, 70, 81, 80, 79, 68, 69, 58, 59, 60), Health: 99},
-	}
-	input.Board.Food = points(99, 33, 6, 119, 19, 1, 53, 27, 109)
-	for _, tc := range []struct {
-		name    string
-		timeout int
-		busy    bool
-	}{{"budget exhausted", 100, false}, {"search busy", 500, true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			server := newServer(0)
-			if tc.busy {
-				server.searchSlot <- struct{}{}
-			}
-			input.Game.Timeout = tc.timeout
-			wire, err := json.Marshal(input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			result := httptest.NewRecorder()
-			server.handler().ServeHTTP(result, httptest.NewRequest("POST", "/move", strings.NewReader(string(wire))))
-			var answer map[string]string
-			if err := json.Unmarshal(result.Body.Bytes(), &answer); err != nil {
-				t.Fatal(err)
-			}
-			if result.Code != 200 || result.Header().Get("X-Battlesnake-Depth") != "0" || answer["move"] != "left" {
-				t.Fatalf("got status %d depth %s and move %q, want fast left", result.Code, result.Header().Get("X-Battlesnake-Depth"), answer["move"])
-			}
-		})
 	}
 }

@@ -23,7 +23,7 @@ func TestStandardAvoidsThirdSnakeHeadCollision(t *testing.T) {
 }
 
 func TestArenaProfilesAdvertiseVersion(t *testing.T) {
-	for mode, version := range map[string]string{"duel": "go-8", "standard": "standard-1", "royale": "royale-1", "constrict": "constrict-1"} {
+	for mode, version := range map[string]string{"duel": "go-4", "standard": "standard-1", "royale": "royale-1", "constrict": "constrict-1"} {
 		profile, ok := profileFor(mode)
 		if !ok {
 			t.Fatalf("missing %s profile", mode)
